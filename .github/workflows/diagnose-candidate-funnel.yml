@@ -1,0 +1,51 @@
+name: Diagnose Candidate Funnel (one-off)
+
+on:
+  push:
+    branches:
+      - diagnostic/candidate-funnel-20261201
+    paths:
+      - research/diagnose_candidate_funnel.py
+      - .github/workflows/diagnose-candidate-funnel.yml
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: "診断日 (YYYY-MM-DD)"
+        required: true
+        type: string
+        default: "2026-12-01"
+
+permissions:
+  # data-raw は draft release。既存 predict.yml と同じく contents:write が必要。
+  contents: write
+
+concurrency:
+  group: diagnose-candidate-funnel
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: \${{ github.ref }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install research dependencies
+        run: pip install -r research/requirements.txt
+      - name: Download private raw data (read only)
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p research/_data
+          bash scripts/gh_release_download.sh data-raw research/_data
+          ls -lh research/_data | sed -n '1,8p'
+      - name: Diagnose date-specific candidate funnel
+        env:
+          TARGET_DATE: \${{ github.event.inputs.target_date || '2026-12-01' }}
+        run: |
+          python3 research/diagnose_candidate_funnel.py --date "$TARGET_DATE" 2>&1 | tee "$RUNNER_TEMP/candidate-funnel.log"
