@@ -20,7 +20,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: diagnose-candidate-funnel
+  group: diagnose-candidate-funnel-fast
   cancel-in-progress: false
 
 jobs:
@@ -42,7 +42,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p research/_data
-          bash scripts/gh_release_download.sh data-raw research/_data
+          bash scripts/gh_release_download.sh data-raw research/_data 'bars_*.parquet' 'master_hist_*.parquet'
           ls -lh research/_data | sed -n '1,8p'
       - name: Diagnose date-specific candidate funnel
         env:
