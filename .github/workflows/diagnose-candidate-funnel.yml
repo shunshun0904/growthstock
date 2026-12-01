@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: \${{ github.ref }}
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -39,13 +39,13 @@ jobs:
         run: pip install -r research/requirements.txt
       - name: Download private raw data (read only)
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p research/_data
           bash scripts/gh_release_download.sh data-raw research/_data
           ls -lh research/_data | sed -n '1,8p'
       - name: Diagnose date-specific candidate funnel
         env:
-          TARGET_DATE: \${{ github.event.inputs.target_date || '2026-12-01' }}
+          TARGET_DATE: ${{ github.event.inputs.target_date || '2026-12-01' }}
         run: |
           python3 research/diagnose_candidate_funnel.py --date "$TARGET_DATE" 2>&1 | tee "$RUNNER_TEMP/candidate-funnel.log"
