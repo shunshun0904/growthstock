@@ -23,6 +23,11 @@ const SAMPLES_FIXTURE = path.join(ROOT, 'tests', 'fixtures', 'synthetic-new-samp
 const SCORE_DIST_FIXTURE = path.join(ROOT, 'tests', 'fixtures', 'synthetic-score-dist.json');
 // 候補銘柄のニュースのリンクを確かめた結果。research/news_links.py の書き出しで作った（偽の取得。9324 の掲示板は開けない）
 const NEWS_FIXTURE = path.join(ROOT, 'tests', 'fixtures', 'synthetic-news-links.json');
+// 予測の状態（research/prediction_status.py が書く）。既定は候補がある日（success。合成の予測データの 2026-09-11・5件）。
+// 実データの状態ファイルは日によって0件・失敗になるので、ほかの確かめが日によって変わらないよう合成のものに差し替える
+const STATUS_FIXTURE = path.join(ROOT, 'tests', 'fixtures', 'synthetic-prediction-status.json');
+// 2026-12-01 の実際の状態（高値更新 25 → クールダウン後 0 → 予測対象なし）。research/prediction_status.py が作った形そのまま
+const DEC1_STATUS_FIXTURE = path.join(ROOT, 'tests', 'fixtures', 'prediction-status-2026-12-01.json');
 const SHOTS = process.env.SMOKE_ARTIFACT_DIR || path.join(ROOT, 'docs');
 fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -43,6 +48,7 @@ const server = http.createServer((req, res) => {
     '/data/new_samples.json': SAMPLES_FIXTURE,
     '/data/score_dist.json': SCORE_DIST_FIXTURE,
     '/data/news_links.json': NEWS_FIXTURE,
+    '/data/prediction_status.json': STATUS_FIXTURE,
   };
   const file = fixtures[rel] || path.join(DIST, rel);
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -614,6 +620,72 @@ await page.setViewportSize({ width: 390, height: 844 });
 const rank5Fits = await page.locator('.pred-list .pred-ltr5').evaluateAll(nodes => nodes.every(n => n.getBoundingClientRect().right <= innerWidth));
 check(rank5Fits, '全銘柄の5営業日順位がスマホ幅に収まる');
 await page.setViewportSize({ width: 1440, height: 1000 });
+
+console.log('\n== 予測の状態（予測対象なし・失敗） ==');
+// 運用者の依頼 2026-12-03「ダッシュボードの予測対象なし表示の改善」。候補がある日（既定の合成の状態は success）は枠を出さない
+// （運用者の選択「出さない」）。2026-12-01 の状態を配ると、予測タブの一番上に「本日の予測対象銘柄はありません」と理由・
+// 各段の件数・予測基準日を出し、下の候補は過去の予測と明示する（運用者の選択「過去の予測として区別」）。失敗は別の表示
+await page.unroute('**/data/predictions.json*');
+await page.goto(base, { waitUntil: 'networkidle' });
+await page.waitForSelector('.pred-row');
+check((await page.getByTestId('prediction-status').count()) === 0, '候補がある日（success）は予測の状態の枠を出さない');
+check(((await page.getByTestId('strategy-heading').textContent()) || '').trim() === '今日の戦略',
+      '候補がある日の戦略の見出しは「今日の戦略」のまま');
+const dec1Status = JSON.parse(fs.readFileSync(DEC1_STATUS_FIXTURE, 'utf8'));
+await page.route('**/data/prediction_status.json*', (route) => route.fulfill({ json: dec1Status }));
+await page.goto(base, { waitUntil: 'networkidle' });
+await page.waitForSelector('[data-testid="prediction-status"]', { timeout: 15000 });
+const psText = (await page.getByTestId('prediction-status').textContent()) || '';
+check(psText.includes('本日の予測対象銘柄はありません') && psText.includes('予測対象なし'),
+      '0件の日は「本日の予測対象銘柄はありません」（印は「予測対象なし」）');
+check(psText.includes('高値更新銘柄は25銘柄ありましたが、20営業日以内の高値更新履歴による'
+                      + 'クールダウン条件に該当したため、すべて除外されました。'),
+      '理由（2026-12-01: 高値更新 25 → クールダウンで全部除外）');
+check(/高値更新銘柄数\s*25銘柄/.test(psText) && /クールダウン適用後\s*0銘柄/.test(psText)
+        && /予測対象銘柄\s*0銘柄/.test(psText) && /予測基準日\s*2026年12月1日/.test(psText),
+      '高値更新銘柄数・クールダウン適用後・予測対象銘柄・予測基準日（2026年12月1日）');
+check(psText.includes('4,449') && psText.includes('約78週の高値更新') && psText.includes('最終予測候補'),
+      '絞り込みの各段の件数（当日の日足データ 4,449 から最終予測候補まで）');
+check(!psText.includes('時価総額の帯') && !psText.includes('財務の条件'), '掛けていない段（時価総額の帯・財務の条件）は出さない');
+const zeroRows = await page.locator('[data-testid="prediction-status"] tr.zero').allTextContents();
+check(zeroRows.length === 1 && zeroRows[0].includes('20営業日クールダウン適用後'),
+      `表で目立たせるのは最初に0件になった段（クールダウン）だけ (実際: ${zeroRows.length}行)`);
+const psPast = (await page.getByTestId('prediction-status-past').textContent()) || '';
+check(psPast.includes('2026年9月11日の予測（過去の予測）') && psPast.includes('2026年12月1日の予測ではありません'),
+      '下に出している候補は過去の予測で、予測基準日の予測ではないと明示する');
+check(((await page.getByTestId('strategy-heading').textContent()) || '').includes('（過去の予測）'),
+      '戦略の見出しに「（過去の予測）」と出す（今日の戦略と書かない）');
+check((await page.locator('.pred-row').count()) === 5, '過去の予測の候補は消さずに出す（空の画面にしない）');
+const statusFirst = await page.evaluate(() => {
+  const a = document.querySelector('[data-testid="prediction-status"]');
+  const b = document.querySelector('.strat');
+  return Boolean(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
+});
+check(statusFirst, '予測の状態の枠は戦略パネルより上');
+check(!psText.includes('NaN') && !psText.includes('undefined'), '予測の状態の枠に NaN / undefined が出ていない');
+await page.setViewportSize({ width: 390, height: 844 });
+const psFit = await page.evaluate(() => {
+  const r = document.querySelector('[data-testid="prediction-status"]').getBoundingClientRect();
+  const de = document.documentElement;
+  return r.right <= de.clientWidth + 0.5 && de.scrollWidth <= de.clientWidth;
+});
+check(psFit, 'スマホの幅（390px）で予測の状態の枠が横にはみ出さない');
+await page.setViewportSize({ width: 1440, height: 1000 });
+const failedStatus = {
+  ...dec1Status, prediction_status: 'failed', no_candidate_reason: null, raw_bar_count: null, new_high_count: null,
+  cooldown_pass_count: null, liquidity_pass_count: null, market_filter_pass_count: null, common_stock_pass_count: null,
+  final_candidate_count: null, stages: [], conditions: null,
+  detail: { failed_step: 'build', failed_step_label: '予測用データの作成', message: null },
+};
+await page.unroute('**/data/prediction_status.json*');
+await page.route('**/data/prediction_status.json*', (route) => route.fulfill({ json: failedStatus }));
+await page.goto(base, { waitUntil: 'networkidle' });
+await page.waitForSelector('[data-testid="prediction-status"]', { timeout: 15000 });
+const psFailed = (await page.getByTestId('prediction-status').textContent()) || '';
+check(psFailed.includes('予測処理が失敗しました') && psFailed.includes('エラー') && psFailed.includes('予測用データの作成')
+        && !psFailed.includes('本日の予測対象銘柄はありません'),
+      '失敗した日は「予測処理が失敗しました」（予測対象なしと取り違えない）');
+await page.unroute('**/data/prediction_status.json*');
 
 console.log('\n== コンソールエラー ==');
 check(consoleErrors.length === 0, `JS エラーなし (${consoleErrors.length}件)`);

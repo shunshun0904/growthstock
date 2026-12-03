@@ -13,6 +13,10 @@ name: Predict Breakouts
 # 選択「土曜 00:00」「今週から」「土曜20時まで止める」。docs/MODEL_ADOPTION_RULES.md §98）。
 # 2026-11-21 から、その予測は土曜 15:00 の Routine が出す（関門は土曜 14:00 JST まで止める。運用者の依頼「0時、6時、12時、
 # 最後の予測を15時」→ 選択「土曜14時まで止める（推奨）」「今すぐ予測する」。§102）。
+# 2026-12-03 から、予測の状態（候補あり / 予測対象なし とその理由・各段の件数 / 失敗 / データ不足）を
+# public/data/prediction_status.json に書く。予測が最後まで走った日は predict_daily.py が書いて予測と一緒にコミットし、
+# 走らなかった日は最後の「Record prediction status (failure)」がこのファイルだけをコミットする（運用者の依頼
+# 「ダッシュボードの予測対象なし表示の改善」。research/prediction_status.py。docs/OPERATIONS.md「予測の状態ファイル」）。
 on:
   workflow_run:
     workflows: ['Update Data Store']
@@ -68,6 +72,7 @@ jobs:
       - run: pip install -r research/requirements.txt
 
       - name: Download raw data (release)
+        id: download
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -107,6 +112,7 @@ jobs:
       # コミットすると、差分圧縮が効かず年138MB リポジトリが膨らむため。
       # まだ Release に上がっていない移行期は、git 側の版をそのまま使う。
       - name: Download model (release)
+        id: model
         if: steps.gate.outputs.run != 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -121,18 +127,21 @@ jobs:
           python3 research/model_artifacts.py verify
 
       - name: Check freshness
+        id: freshness
         if: steps.gate.outputs.run != 'false'
         run: python3 research/check_freshness.py --max-age 1
 
       # 予測したい行（今日のブレイク）はラベルがまだ確定していないので、
       # --keep-unlabeled を付けて残す。学習には絶対に使わないデータセット
       - name: Build prediction dataset
+        id: build
         if: steps.gate.outputs.run != 'false'
         run: |
           python3 research/build_dataset.py --keep-unlabeled \
             --out research/_data/dataset_predict.parquet 2>&1 | tail -25
 
       - name: Score today's candidates
+        id: score
         if: steps.gate.outputs.run != 'false'
         env:
           # force のときだけ渡す（置き換えは運用者が指示した日だけ。predict_daily.update_history）
@@ -154,6 +163,7 @@ jobs:
 
       # 予測に使った特徴量の控えを Release に置く（日付ごとに最初の予測で凍結）
       - name: Save live features (release)
+        id: live
         if: steps.gate.outputs.run != 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -200,6 +210,7 @@ jobs:
       # タイムマシーン（過去比較）が使えない。スナップショットと株価履歴は
       # この取得スクリプトだけが作れる。
       - name: Fetch details for today's picks
+        id: details
         if: steps.gate.outputs.run != 'false'
         env:
           JQUANTS_API: ${{ secrets.JQUANTS_API }}
@@ -244,6 +255,7 @@ jobs:
           python3 research/export_sheets.py --book v2 2>&1 | tail -10
 
       - name: Export current valuation comparison
+        id: valuations
         if: steps.gate.outputs.run != 'false'
         run: python3 research/export_valuations.py
 
@@ -251,16 +263,20 @@ jobs:
       # 予測に使った分類6本の meta.json（週次の再学習・作り直しがコミットする）から毎回書き出し、モデルを作り直した週に
       # 画面だけ前のモデルの日付のまま残らないようにする（2026-11-04 の作り直しのあと 11/3 の日付が残っていた）
       - name: Export active model registry
+        id: registry
         if: steps.gate.outputs.run != 'false'
         run: python3 research/export_model_registry.py
 
       - name: Commit predictions
+        id: commit
         if: steps.gate.outputs.run != 'false'
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A public/data/predictions.json public/data/prediction_history.json \
             public/data/stocks.json public/data/valuations.json public/data/active_models.json
+          # 予測の状態（predict_daily.py が書く。書けなかった日でも、まだ一度も無いパスを git add して予測のコミットを止めない）
+          if [ -e public/data/prediction_status.json ]; then git add public/data/prediction_status.json; fi
           if git diff --cached --quiet; then echo "変更なし"; exit 0; fi
           git commit -m "chore(data): ブレイク予測を更新 ($(date -u '+%Y-%m-%d %H:%M UTC'))"
           for i in 1 2 3 4; do
@@ -303,6 +319,38 @@ jobs:
 
       # 取り込みが当日の日足を持っていないのに、緑で終わらせない。
       # 予測（未予測の日があればそれ）と記録は済ませてから、最後にここで落とす
+      # 予測が最後まで走らなかった日（失敗・揃っているはずの日足が無い）は、状態ファイルだけを書いて公開する。
+      # 画面が前の日の予測を最新のように出したり、失敗を「予測対象なし」と取り違えたりしないようにする
+      # （運用者の依頼 2026-12-03。research/prediction_status.py。docs/OPERATIONS.md「予測の状態ファイル」）。
+      # predictions.json と履歴には触れない（失敗した run の作業ツリーに書きかけが残っていてもコミットしない）。
+      # 値は env で渡す（理由の文に引用符が入っても shell を壊さない）
+      - name: Record prediction status (failure)
+        if: always() && (failure() || steps.gate.outputs.stale == 'true')
+        env:
+          STALE: ${{ steps.gate.outputs.stale }}
+          STALE_REASON: ${{ steps.gate.outputs.stale_reason }}
+          LAST_BAR: ${{ steps.gate.outputs.last_bar }}
+          EXPECTED: ${{ steps.gate.outputs.expected }}
+          OUTCOMES: >-
+            download=${{ steps.download.outcome }} gate=${{ steps.gate.outcome }}
+            model=${{ steps.model.outcome }} freshness=${{ steps.freshness.outcome }}
+            build=${{ steps.build.outcome }} score=${{ steps.score.outcome }}
+            live=${{ steps.live.outcome }} details=${{ steps.details.outcome }}
+            valuations=${{ steps.valuations.outcome }} registry=${{ steps.registry.outcome }}
+            commit=${{ steps.commit.outcome }}
+        run: |
+          python3 research/prediction_status.py failure
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data/prediction_status.json
+          if git diff --cached --quiet; then echo "変更なし"; exit 0; fi
+          git commit -m "chore(data): 予測の状態を記録 ($(date -u '+%Y-%m-%d %H:%M UTC'))"
+          for i in 1 2 3 4; do
+            if git push; then exit 0; fi
+            sleep $((2 ** i)); git pull --rebase --autostash
+          done
+          exit 1
+
       - name: Fail if bars are missing
         if: always() && steps.gate.outputs.stale == 'true'
         run: |

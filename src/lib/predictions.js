@@ -477,20 +477,175 @@ export function modelGrid(candidate, models) {
 }
 
 
+/* ------------------------------------------------------------------ 予測の状態 */
+
+const STATUS_URL = () => `${base()}data/prediction_status.json?v=${BUILD}`;
+
+/**
+ * 予測の状態（public/data/prediction_status.json。research/prediction_status.py が書く。2026-12-03 から）。
+ * 無い・読めない・形が違えば null（状態は出さず、今までどおりの表示）。
+ */
+export async function loadPredictionStatus() {
+  try {
+    const d = await getJson(STATUS_URL());
+    return d && typeof d === 'object' && typeof d.prediction_status === 'string' ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+const STATUS_KINDS = ['success', 'no_candidates', 'failed', 'data_unavailable'];
+
+/** 予測基準日の書き方（運用者の表示例「2026年12月1日」） */
+export function fmtJaDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+  return m ? `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日` : '不明';
+}
+
+/** 段の名前の控え（状態ファイルの stages に label が無いとき） */
+const STAGE_JA = {
+  raw_bars: '当日の日足データ', new_high: '約78週の高値更新', cooldown: '20営業日クールダウン適用後',
+  high_window: '高値の窓が定まる銘柄（上場直後を除く）', liquidity: '売買代金フィルター適用後',
+  market_cap: '時価総額の帯の適用後', market_filter: '市場区分フィルター適用後（ETF・REIT などを除く）',
+  common_stock: '普通株式フィルター適用後（優先株などを除く）', fund_filter: '財務の条件の適用後', final: '最終予測候補',
+};
+
+/** 0件になった段ごとの、除外した条件の言い方（理由の文に使う。売買代金は状態ファイルの条件の値を入れる） */
+function reasonRule(reason, cond) {
+  const mtv = cond?.minTradingValue;
+  return {
+    high_window: '高値の窓が定まらない（上場直後など）ため',
+    liquidity: Number.isFinite(mtv) ? `売買代金の条件（20日平均 ${mtv}億円以上）に届かず` : '売買代金の条件に届かず',
+    market_cap: '時価総額の帯の条件で',
+    market_filter: '市場区分の条件（ETF・REIT などを除く）で',
+    common_stock_filter: '普通株式の条件（優先株などを除く）で',
+    fund_filter: '財務の条件で',
+  }[reason] || null;
+}
+const REASON_STAGE = {
+  no_new_high: 'new_high', cooldown: 'cooldown', high_window: 'high_window', liquidity: 'liquidity',
+  market_cap: 'market_cap', market_filter: 'market_filter', common_stock_filter: 'common_stock', fund_filter: 'fund_filter',
+};
+
+function stagesOf(status) {
+  return (Array.isArray(status?.stages) ? status.stages : [])
+    .filter((s) => s && typeof s.key === 'string' && s.active !== false)
+    .map((s) => ({ key: s.key, label: s.label || STAGE_JA[s.key] || s.key,
+                   count: Number.isFinite(s.count) ? s.count : null }));
+}
+
+/**
+ * 予測対象が0件になった理由の文（件数だけから。原因が特定できないときは推測で理由を書かない）。
+ * 2026-12-01 の形（高値更新 25 → クールダウン後 0）は運用者の表示例のとおり。
+ */
+export function noCandidateReason(status) {
+  const reason = status?.no_candidate_reason;
+  const stages = stagesOf(status);
+  const n = (k) => stages.find((s) => s.key === k)?.count;
+  const cond = status?.conditions || {};
+  const cd = cond.cooldown || 20;
+  const weeks = cond.highWindow ? Math.round(cond.highWindow / 245 * 52) : 78;
+  if (reason === 'cooldown' && Number.isFinite(n('new_high'))) {
+    return `高値更新銘柄は${n('new_high')}銘柄ありましたが、${cd}営業日以内の高値更新履歴による`
+      + 'クールダウン条件に該当したため、すべて除外されました。';
+  }
+  if (reason === 'no_new_high') return `この日に約${weeks}週の高値を更新した銘柄はありませんでした。`;
+  const key = REASON_STAGE[reason];
+  const at = stages.findIndex((s) => s.key === key);
+  const rule = reasonRule(reason, cond);
+  if (key && at > 0 && rule) {
+    // 0件になった段の前で、最後に件数が減った段の数を出す（件数が減らなかった段は飛ばす。高値更新より前には戻らない）
+    let p = at - 1;
+    while (p > 0 && stages[p].key !== 'new_high' && Number.isFinite(stages[p].count)
+           && stages[p].count === stages[p - 1].count) p -= 1;
+    const prev = stages[p];
+    if (Number.isFinite(prev.count) && prev.count > 0) {
+      return prev.key === 'new_high'
+        ? `高値更新銘柄は${prev.count}銘柄ありましたが、${rule}、すべて除外されました。`
+        : `${prev.label}に残った${prev.count}銘柄は、${rule}、すべて除外されました。`;
+    }
+  }
+  return '絞り込みの途中に残った銘柄はありましたが、予測対象に残りませんでした。原因は特定できていません。';
+}
+
+/**
+ * 予測の状態を画面に出す形に直す（純粋な関数。テストする）。状態ファイルが無い・形が違えば null。
+ *   kind        success / no_candidates / failed / data_unavailable
+ *   show        状態の枠を出すか。候補がある日（success）は出さない（運用者の選択 2026-12-03「出さない」。今の表示のまま）。
+ *               0件・失敗・データ不足でも、状態が予測ファイルの最新の日（asOf）より古ければ出さない（後から予測が出ている）
+ *   date        予測基準日（その日の終値までのデータで予測する日）/ latest: 候補がある最新の日（asOf）
+ *   pastNote    下に出している候補が過去の予測であることの注記（運用者の選択「過去の予測として区別」）
+ */
+export function predictionStatusView(pred, status) {
+  if (!status || typeof status !== 'object' || !STATUS_KINDS.includes(status.prediction_status)) return null;
+  const kind = status.prediction_status;
+  const date = typeof status.prediction_date === 'string' ? status.prediction_date.slice(0, 10) : null;
+  const latest = pred?.asOf || status.latest_candidate_date || null;
+  // ISO の日付は文字列のまま比べられる。どちらかが無ければ「分からない」
+  const newer = date && latest ? date > latest : null;
+  let show = false;
+  if (kind === 'no_candidates') show = newer === true || (newer === null && Boolean(date));
+  else if (kind === 'failed' || kind === 'data_unavailable') show = newer !== false;
+  const stages = stagesOf(status);
+  const detail = status.detail || {};
+  const base = {
+    kind, show, date, latest, newer, stages,
+    // 最初に0件になった段（理由の段。表でこの行だけを目立たせる）。候補あり・失敗・データ不足・特定できないときは null
+    zeroKey: kind === 'no_candidates' ? (REASON_STAGE[status.no_candidate_reason] || null) : null,
+    generatedAt: status.generatedAt || null,
+    runUrl: status.run?.url || null,
+    pastNote: latest && show
+      ? `下に出している候補は${fmtJaDate(latest)}の予測（過去の予測）です。`
+        + `${date ? `${fmtJaDate(date)}の予測ではありません。` : '最新の予測ではありません。'}`
+      : null,
+  };
+  if (kind === 'no_candidates') {
+    const facts = [
+      { label: '高値更新銘柄数', value: Number.isFinite(status.new_high_count) ? `${status.new_high_count}銘柄` : '不明' },
+      { label: 'クールダウン適用後', value: Number.isFinite(status.cooldown_pass_count) ? `${status.cooldown_pass_count}銘柄` : '不明' },
+    ];
+    const key = REASON_STAGE[status.no_candidate_reason];
+    const zero = stages.find((s) => s.key === key);
+    if (zero && !['new_high', 'cooldown'].includes(key)) facts.push({ label: zero.label, value: `${zero.count ?? '不明'}銘柄` });
+    facts.push({ label: '予測対象銘柄', value: '0銘柄' }, { label: '予測基準日', value: fmtJaDate(date) });
+    return { ...base, tone: 'blue', badge: '予測対象なし', title: '本日の予測対象銘柄はありません',
+             reason: noCandidateReason(status), note: null, facts };
+  }
+  if (kind === 'failed') {
+    const step = detail.failed_step_label || null;
+    return { ...base, tone: 'red', badge: 'エラー', title: '予測処理が失敗しました',
+             reason: `${date ? `${fmtJaDate(date)}の` : '最新の'}予測は出ていません。予測対象なしではありません。`
+               + (step ? `失敗した段：${step}。` : ''),
+             note: detail.message || null,
+             facts: [{ label: '予測基準日', value: date ? fmtJaDate(date) : '不明' },
+                     { label: '失敗した段', value: step || '不明' }] };
+  }
+  if (kind === 'data_unavailable') {
+    return { ...base, tone: 'amber', badge: 'データ不足', title: '日足データが揃っていないため、予測できませんでした',
+             reason: `${date ? `${fmtJaDate(date)}の` : '予測に要る'}日足データが保存データにありません。予測対象なしではありません。`,
+             note: detail.message || null,
+             facts: [{ label: '予測基準日', value: date ? fmtJaDate(date) : '不明' },
+                     { label: '当日の日足データ', value: Number.isFinite(status.raw_bar_count) ? `${status.raw_bar_count}件` : '不明' }] };
+  }
+  return { ...base, tone: 'green', badge: '予測あり', title: '', reason: '', note: null, facts: [] };
+}
+
 /**
  * 選んだ日の値の素性（research/predict_daily.py が書く dayInfo）。過去の日は、その日に出した値のまま固定している
  * （運用者の指示 2026-10-12「過去の日は最初に出した値のまま固定してください」）。
- *   past        今の予測ファイルの最新の日（asOf）より前の日か
+ *   past        今の予測ファイルの最新の日（asOf）より前の日か。予測の状態（status）で、より新しい日の予測が
+ *               0件・失敗・データ不足と分かっていれば、asOf の日も過去の予測（運用者の依頼 2026-12-03）
  *   trainedAt   その日の値を出したモデルの学習日。dayInfo が無い（固定を始める前の形の）ファイルは今のモデルの学習日
  *   generatedAt その日の値を出した時刻（無ければ null）
  *   sameModel   今のモデルと同じ学習日か（違えば、今のモデルの訓練件数などはその日には当てはまらない）
  */
-export function dayOrigin(data, day) {
+export function dayOrigin(data, day, status = null) {
   const info = data?.dayInfo?.[day] || null;
   const current = data?.model?.trainedAt || null;
   const trainedAt = info?.trainedAt || current;
+  const view = predictionStatusView(data, status);
   return {
-    past: Boolean(data?.asOf) && Boolean(day) && day !== data.asOf,
+    past: Boolean(data?.asOf) && Boolean(day) && (day !== data.asOf || Boolean(view?.show)),
     trainedAt,
     generatedAt: info?.generatedAt || null,
     sameModel: trainedAt === current,

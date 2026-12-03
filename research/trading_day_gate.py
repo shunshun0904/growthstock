@@ -320,6 +320,8 @@ def main(argv=None) -> int:
     run, why = True, "判定できなかったので通常どおり進む"
     stale, stale_why = False, ""
     held = False
+    # 失敗した日の状態ファイル（research/prediction_status.py failure）が予測の日付に使う。判定には使わない
+    last_bar, expected = None, None
     force = os.environ.get("FORCE_PREDICT", "").strip().lower() in ("1", "true", "yes")
     try:
         path = os.path.join(args.data_dir, "manifest.json")
@@ -380,6 +382,9 @@ def main(argv=None) -> int:
             fh.write(f"stale={'true' if stale else 'false'}\n")
             fh.write("stale_reason=" + " ".join(str(stale_why).split()).replace('"', "'")
                      + "\n")
+            # 予測の状態ファイル用（失敗した日の予測の日付。docs/OPERATIONS.md「予測の状態ファイル」）
+            fh.write(f"last_bar={last_bar.isoformat() if last_bar else ''}\n")
+            fh.write(f"expected={expected.isoformat() if expected else ''}\n")
     return 0
 
 

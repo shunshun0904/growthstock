@@ -3294,8 +3294,80 @@ def canonical_order(df: pd.DataFrame) -> pd.DataFrame:
     return df.iloc[order].reset_index(drop=True)
 
 
+class CandidateFunnel:
+    """
+    予測の日（日足の最終日）について、候補の絞り込みの各段に何銘柄残ったかを数える（数えるだけで、条件と順番は変えない）。
+
+    2026-12-01 は高値更新が25銘柄あったが、20営業日のクールダウンで全部落ちて候補が0件になり、画面は前の日（11/30）の
+    予測を最新の予測のように出し続けた。どの段で0件になったかを記録して、画面が「予測対象なし」の理由を出せるようにする
+    （運用者の依頼 2026-12-03。research/prediction_status.py が状態と理由を決める。docs/OPERATIONS.md「予測の状態ファイル」）。
+    build() が予測用（--keep-unlabeled）のときだけ作り、データセットの _meta.json の funnel に入れる。
+    """
+
+    def __init__(self, target: pd.Timestamp):
+        self.target = pd.Timestamp(target).normalize()
+        self.stages: List[Dict] = []
+
+    @classmethod
+    def for_bars(cls, bars: pd.DataFrame) -> "Optional[CandidateFunnel]":
+        dates = pd.to_datetime(bars["Date"], errors="coerce")
+        if not dates.notna().any():
+            return None
+        f = cls(dates.max())
+        f.add("raw_bars", bars)
+        return f
+
+    def count(self, frame: pd.DataFrame, mask: Optional[pd.Series] = None) -> int:
+        """frame のうち予測の日の行の銘柄数（mask があればその行だけ）。"""
+        if frame is None or not len(frame):
+            return 0
+        sel = pd.to_datetime(frame["Date"], errors="coerce").dt.normalize().eq(self.target)
+        if mask is not None:
+            sel &= mask.eq(True)                    # 欠けた印（None・NaN）は False
+        return int(frame.loc[sel, "Code"].astype(str).str.strip().nunique())
+
+    def add(self, key: str, frame: pd.DataFrame, mask: Optional[pd.Series] = None,
+            active: bool = True) -> Optional[int]:
+        try:
+            n = self.count(frame, mask)
+        except Exception as exc:                  # noqa: BLE001
+            # 数えるのは画面の表示のため。数え方の不具合で予測用データの作成を止めない（件数は null。理由は unknown になる）
+            print(f"[warn] 絞り込みの件数を数えられなかった（{key}）: {type(exc).__name__}: {str(exc)[:120]}")
+            n = None
+        self.stages = [s for s in self.stages if s["key"] != key] + [
+            {"key": key, "count": n, "active": bool(active)}]
+        return n
+
+    def as_dict(self) -> Dict:
+        return {
+            "prediction_date": str(self.target.date()),
+            "stages": list(self.stages),
+            "conditions": {
+                "highWindow": HIGH_WINDOW,
+                "cooldown": BREAKOUT_COOLDOWN,
+                "breakoutRef": BREAKOUT_REF,
+                "breakoutOnHigh": bool(BREAKOUT_ON_HIGH),
+                "minTradingValue": MIN_TRADING_VALUE,
+                "marketCap": [MIN_MARKET_CAP, MAX_MARKET_CAP],
+                "excludeMktCodes": list(EXCLUDE_MKT_CODES),
+                "excludeNonCommon": bool(EXCLUDE_NON_COMMON),
+                "fundRequirement": FUND_REQUIREMENT,
+                "fundQuality": FUND_QUALITY,
+            },
+        }
+
+    def line(self) -> str:
+        """ログの1行（件数と日付だけ。銘柄は出さない）。"""
+        return (f"[funnel] {self.target.date()}: "
+                + " → ".join(f"{s['key']} {'-' if s['count'] is None else format(s['count'], ',')}"
+                             f"{'' if s['active'] else '（無効）'}" for s in self.stages))
+
+
 def build(data_dir: str, out_path: str) -> pd.DataFrame:
     bars = load_parts("bars", data_dir)
+    # 予測の日の絞り込みの件数（予測用のときだけ。数えるだけで、行には触らない）
+    funnel = (CandidateFunnel.for_bars(bars)
+              if KEEP_UNLABELED and POPULATION == "breakout" else None)
     fins = load_parts("fins", data_dir)
     topix = load_parts("topix", data_dir)
     try:
@@ -3367,6 +3439,9 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
 
         n_all = int(df["is_new_high"].sum())
         samples = df[df["is_fresh_break"] == True].copy()   # noqa: E712
+        if funnel is not None:
+            funnel.add("new_high", df, mask=df["is_new_high"])
+            funnel.add("cooldown", samples)
         weeks = round(HIGH_WINDOW / 245 * 52)
         print(f"[sample] 高値更新の判定: {'日中の高値' if BREAKOUT_ON_HIGH else '終値'} が それまでの{weeks}週の"
               f"{'日中の高値' if BREAKOUT_REF == 'high' else '終値'}の最大を超えた日"
@@ -3430,6 +3505,8 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     before = len(samples)
     samples = samples[samples["high52w"].notna()]
     print(f"[filter] 52週高値が未定義(上場直後)を除外: {before:,} -> {len(samples):,}")
+    if funnel is not None:
+        funnel.add("high_window", samples)
 
     if POPULATION != "breakout":
         # 高値更新日を母集団にする場合、全件が定義上ここに引っかかるので掛けない
@@ -3446,6 +3523,8 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
         samples = samples[samples["tv_ma20"] >= MIN_TRADING_VALUE]
         print(f"[filter] 低流動性(20日平均売買代金<{MIN_TRADING_VALUE}億円)を除外: "
               f"{before:,} -> {len(samples):,}")
+    if funnel is not None:
+        funnel.add("liquidity", samples, active=MIN_TRADING_VALUE is not None)
 
     # --- 財務をマージ（開示日ベースの point-in-time） --- #
     print("\n[merge] 財務情報を開示日ベースで結合")
@@ -3603,6 +3682,9 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
         samples = samples[samples["market_cap"].between(lo, hi)]
         print(f"[filter] 時価総額 {lo}〜{hi}億円の外を除外: "
               f"{before:,} -> {len(samples):,}")
+    if funnel is not None:
+        funnel.add("market_cap", samples,
+                   active=MIN_MARKET_CAP is not None or MAX_MARKET_CAP is not None)
 
     # --- 信用倍率 --- #
     samples = attach_credit_ratio(samples, margin, trading_calendar.load(data_dir).days)
@@ -3647,7 +3729,11 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     # 市場区分は master_hist を結合してからでないと分からないので、
     # ほかの除外条件（上の「除外条件」ブロック）とは離れてここに置く。
     samples = drop_excluded_markets(samples)
+    if funnel is not None:
+        funnel.add("market_filter", samples, active=bool(EXCLUDE_MKT_CODES))
     samples = drop_non_common_shares(samples)
+    if funnel is not None:
+        funnel.add("common_stock", samples, active=bool(EXCLUDE_NON_COMMON))
 
     # --- 上場からの年数（実験47の候補。本番の列には入れていない） --- #
     samples["listing_years"] = listing_years(samples["Code"], samples["Date"], gm)
@@ -3703,6 +3789,9 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     samples = apply_fund_requirement(samples)
     report_fund_quality(samples)
     samples = apply_fund_quality(samples)
+    if funnel is not None:
+        funnel.add("fund_filter", samples,
+                   active=FUND_REQUIREMENT != "none" or FUND_QUALITY != "none")
 
     # --- テクニカル指標111列（実験105、2026-10-18 に運用者の決定で本番へ。docs/MODEL_ADOPTION_RULES.md §68） --- #
     # 行を絞り終えてから付ける（全銘柄の日足から、残った行だけを数える）。順位版は作らない（実験105 に無い）
@@ -3764,6 +3853,9 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
                     else out["label"].astype(int))
     # 行の並びを固定する（canonical_order の説明）
     out = canonical_order(out)
+    if funnel is not None:
+        funnel.add("final", out)
+        print(funnel.line())
 
     print(f"\n[result] {len(out):,}サンプル / 特徴量{len(feature_cols)}個")
     _lab = out["label"].dropna()
@@ -3848,6 +3940,9 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
         "excludeMktCodes": list(EXCLUDE_MKT_CODES),
         "excludeNonCommon": bool(EXCLUDE_NON_COMMON),
     }
+    if funnel is not None:
+        # 予測の日の絞り込みの件数（予測用のときだけ。research/prediction_status.py が状態と理由を決める）
+        meta["funnel"] = funnel.as_dict()
     meta_path = os.path.splitext(out_path)[0] + "_meta.json"
     with open(meta_path, "w", encoding="utf-8") as fh:
         json.dump(meta, fh, ensure_ascii=False, indent=2)

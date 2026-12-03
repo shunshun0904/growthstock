@@ -541,6 +541,8 @@ def main(argv=None) -> int:
         raise SystemExit(f"データセットに無い特徴量: {missing[:10]}")
 
     days = sorted(ds["Date"].unique())[-args.days:]
+    # 予測の日（日足の最終日）の絞り込みの件数。その日に候補が0件だと days の最後は前の日になる（no_new_prediction_day）
+    funnel = load_funnel(args.dataset)
     cand = ds[ds["Date"].isin(days)].copy()
     if cand.empty:
         raise SystemExit("候補がありません")
@@ -753,11 +755,21 @@ def main(argv=None) -> int:
     out_path = os.path.join(args.out_dir, "predictions.json")
     day_list = [pd.Timestamp(d).date().isoformat() for d in days]
     prev_payload = load_previous(out_path)
+    # 予測の日（日足の最終日）に候補が0件なら、最新の日（前の日）も前に出した値のまま（上書きしない）。2026-12-01 の形
+    no_new_day = no_new_prediction_day(funnel, day_list)
+    if no_new_day:
+        print(f"[freeze] 予測の日 {funnel['prediction_date']} の候補は0件。候補がある最新の日 {day_list[-1]} も"
+              "前に出した値のまま（採点し直して上書きしない）")
     rows, day_info, fz = freeze_past_days(rows, day_list, prev_payload,
-                                          {"trainedAt": meta["trainedAt"], "generatedAt": generated_at})
+                                          {"trainedAt": meta["trainedAt"], "generatedAt": generated_at},
+                                          freeze_latest=no_new_day)
     print(f"[freeze] 過去の日 {len(fz['frozen'])}日（{fz['rows_frozen']}件）は前に出した値のまま"
-          f"（今回の採点 {fz['rows_dropped']}件は使わない）・採点した日 {', '.join(fz['scored'])}"
+          f"（今回の採点 {fz['rows_dropped']}件は使わない）・採点した日 {', '.join(fz['scored']) or 'なし'}"
           + ("（最新の日を予測し直した）" if fz["latest_overwritten"] else ""))
+    if not fz["scored"] and prev_payload:
+        # 全部の日が前の値のまま。ランキング学習の素性も、その行を出したときのものを残す（今回の採点の素性と混ぜない）
+        ltr_info = prev_payload.get("ltr")
+        ltr5_info = prev_payload.get("ltr5")
 
     # 候補の比較（似た過去の事例）。画面の「候補の比較」タブ用（research/knn_compare.py。運用者の指示 2026-10-15）。
     # 参考の表示で、選定には使わない。過去の日は前の値のまま（固定した日の knn.byDay を引き継ぐ）。
@@ -831,6 +843,20 @@ def main(argv=None) -> int:
     with open(out_path, "w", encoding="utf-8") as fh:
         json.dump(payload, fh, ensure_ascii=False, separators=(",", ":"))
     print(f"[done] {out_path} ({os.path.getsize(out_path)/1e3:.0f}KB)")
+
+    # 予測の状態（候補あり / 予測対象なし とその理由・各段の件数）。画面が読む（research/prediction_status.py）。
+    # 状態は予測ファイルに載った予測の日の候補の数で決め、0件なら絞り込みの件数から理由を決める。
+    # 画面の表示のためのものなので、ここで失敗しても予測（追跡記録・特徴量の控え）は止めない
+    try:
+        import prediction_status as PS
+        pdate = (funnel or {}).get("prediction_date")
+        on_date = sum(1 for x in rows if x.get("date") == pdate) if pdate else None
+        status = PS.build_status(funnel, day_list[-1], on_date, generated_at=generated_at, run=PS.run_info())
+        status_path = PS.write_status(status, os.path.join(args.out_dir, "prediction_status.json"))
+        print(PS.summary_line(status))
+        print(f"[done] {status_path}")
+    except Exception as exc:                      # noqa: BLE001
+        print(f"[warn] 予測の状態ファイルを書けなかった（予測は続ける）: {type(exc).__name__}: {str(exc)[:160]}")
 
     update_history(args, rows, days)
     save_live_features(cand, cols, days, args.data_dir, meta.get("trainedAt"))
@@ -983,8 +1009,32 @@ def load_previous(path: str) -> Optional[Dict]:
         return None
 
 
+def load_funnel(dataset_path: str) -> Optional[Dict]:
+    """
+    予測の日の絞り込みの件数（build_dataset.py の CandidateFunnel。データセットの _meta.json の funnel）。
+    無い・読めなければ None（古い作りのデータセット。状態ファイルの件数は null になる）。
+    """
+    path = os.path.splitext(dataset_path)[0] + "_meta.json"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            f = json.load(fh).get("funnel")
+        return f if isinstance(f, dict) and f.get("prediction_date") else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def no_new_prediction_day(funnel: Optional[Dict], day_list: List[str]) -> bool:
+    """
+    予測の日（日足の最終日）に候補が1件も無く、データセットの最新の日がそれより前の日か（2026-12-01 の形）。
+    そのとき predictions.json の最新の日は前の日のままで、その日も前に出した値のまま凍結する（freeze_past_days の freeze_latest）。
+    """
+    pdate = (funnel or {}).get("prediction_date")
+    return bool(pdate) and bool(day_list) and str(pdate) > day_list[-1]
+
+
 def freeze_past_days(rows: List[Dict], days: List[str], prev: Optional[Dict],
-                     run_info: Dict) -> Tuple[List[Dict], Dict[str, Dict], Dict]:
+                     run_info: Dict, freeze_latest: bool = False
+                     ) -> Tuple[List[Dict], Dict[str, Dict], Dict]:
     """
     過去の日は、前の predictions.json に出した値のまま残す（運用者の指示 2026-10-12「過去の日は最初に出した値のまま
     固定してください」）。それまでは毎回、直近5営業日ぶんを最新のモデル・その日に作り直した特徴量で採点し直して
@@ -996,6 +1046,8 @@ def freeze_past_days(rows: List[Dict], days: List[str], prev: Optional[Dict],
       - 最新の日は今回の採点（同じ日を予測し直すのは、workflow の FORCE_PREDICT で意図したときだけ）
       - それより前の日で、前のファイルの dates に入っている日は、前のファイルの行をそのまま使う（0件の日は0件のまま）
       - 前のファイルに無い過去の日（初めて出す日）は今回の採点
+      - freeze_latest（予測の日に候補が0件で、最新の日が前の日のままのとき。no_new_prediction_day）なら、最新の日も前の
+        ファイルにあればそのまま使う（0件の日の実行で、前に出した日を採点し直して上書きしない。運用者の依頼 2026-12-03）
     戻り値: (行, dayInfo, 件数)。dayInfo[日] = {"trainedAt", "generatedAt"}: その日の値を出したモデルの学習日と採点した時刻。
       前のファイルの dayInfo を引き継ぎ、無い（固定を始める前の形の）ときは前のファイルの model.trainedAt と generatedAt。
     """
@@ -1004,7 +1056,7 @@ def freeze_past_days(rows: List[Dict], days: List[str], prev: Optional[Dict],
     prev_info = (prev or {}).get("dayInfo") or {}
     prev_model = ((prev or {}).get("model") or {}).get("trainedAt")
     prev_gen = (prev or {}).get("generatedAt")
-    frozen = [d for d in days[:-1] if d in prev_dates]
+    frozen = [d for d in (days if freeze_latest else days[:-1]) if d in prev_dates]
     by_day: Dict[str, List[Dict]] = {}
     for x in (prev or {}).get("candidates") or []:
         if x.get("date") in frozen:
@@ -1021,7 +1073,7 @@ def freeze_past_days(rows: List[Dict], days: List[str], prev: Optional[Dict],
     stats = {"frozen": frozen, "scored": [d for d in days if d not in frozen],
              "rows_frozen": sum(len(by_day.get(d, [])) for d in frozen),
              "rows_dropped": sum(1 for x in rows if x["date"] in frozen),
-             "latest_overwritten": latest in prev_dates}
+             "latest_overwritten": latest in prev_dates and latest not in frozen}
     return out, info, stats
 
 

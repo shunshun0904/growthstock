@@ -2,7 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { fmt, fmtInt, fmtSigned, fmtOku, fmtDate, fmtDateTime, fmtWithForecast, DASH } from '../lib/format.js';
 import { bandColor, bandLabel, pctColor, pctInk, PCT_LEGEND, scoreRange, scoreColor, scoreInk, modelRows, modelGrid, MODEL_SHORT, MODEL_FAMILY,
   FAMILY_JA, activeModels, marketTone, candidateToStock, dayOrigin, featureLabel, earningsNote, earningsSummary,
+  predictionStatusView,
 } from '../lib/predictions.js';
+import PredictionStatusCard from '../components/PredictionStatus.jsx';
 import { STRATEGY, RULE_MODELS, RULE_JA, RULE_SHORT, RULE_ROW, BORDER, strategySignal, exitPlan, nearMisses,
          MODEL_JA, fundContrib, frozenNote, borderNote, orderRows, ruleMinTier,
          ltrDayPct, ltrUpper, passesBoth, bothSummary, ltrRanking, ltr5Rank, ltr5Pool, condLevel,
@@ -29,7 +31,7 @@ import { STRATEGY, RULE_MODELS, RULE_JA, RULE_SHORT, RULE_ROW, BORDER, strategyS
  * byModel が無い予測ファイル（5モデルを学習する前のもの）でも壊れないよう、
  * 基準モデル1本の表示に落ちる作りにしてある。
  */
-export default function PredictionView({ data, history, featureNames, onSendToOctagon, sentIds }) {
+export default function PredictionView({ data, history, featureNames, onSendToOctagon, sentIds, status = null }) {
   const [registry, setRegistry] = useState(null);
   useEffect(() => {
     let live = true;
@@ -70,20 +72,24 @@ export default function PredictionView({ data, history, featureNames, onSendToOc
   };
   const near = useMemo(() => nearMisses(rows), [rows]);
   const m = data?.model || {};
+  // 予測の状態（public/data/prediction_status.json）。0件・失敗・データ不足の日は一番上に枠を出し、下の候補を過去の予測と区別する
+  // （運用者の依頼 2026-12-03・選択「過去の予測として区別」。候補がある日は出さない）
+  const statusView = useMemo(() => predictionStatusView(data, status), [data, status]);
   // 過去の日は、その日に出した値のまま（research/predict_daily.py の freeze_past_days。dayInfo にその日のモデルの学習日）
-  const origin = useMemo(() => dayOrigin(data, day), [data, day]);
+  const origin = useMemo(() => dayOrigin(data, day, status), [data, day, status]);
   // 次の決算が持つ間（売りのルールの営業日）に来る候補の数。予測が実質的に決算の予測になっていないかを見る
   const earn = useMemo(() => earningsSummary(rows, STRATEGY.holdDays), [rows]);
 
   return (
     <div className="pred">
+      <PredictionStatusCard view={statusView} />
       {registry?.kind === 'fixed_return' && <section className="card" data-testid="active-models">
         <b>使っているモデル：固定+10%・+15%（各3本）</b>
         <p className="sub">終盤5日平均はそれぞれ+5%・+7.5%以上、20日目にMA5≧MA20。翌営業日の寄りから20営業日以内。
           株価データ：{registry.models[0]?.dataThrough}まで／学習サンプル：{registry.models[0]?.trainTo}まで。</p>
         <p className="sub">過去の予測は当時の値を保持しています。σと表示される日の値は旧モデルです。新しい市場データの予測から固定%モデルを使います。旧σモデルの過去成績は、固定%モデルの運用成績ではありません。</p>
       </section>}
-      <StrategyPanel signal={signal} near={near} day={day} models={models} both={both}
+      <StrategyPanel signal={signal} near={near} day={day} models={models} both={both} past={origin.past}
                      onSend={(c) => onSendToOctagon(candidateToStock(c))}
                      sentIds={sentIds} />
 
@@ -210,12 +216,13 @@ export default function PredictionView({ data, history, featureNames, onSendToOc
  * 「今日は買うのか、買うなら何を、いくらで手仕舞うのか」を1か所で
  * 言い切る場所が要る。迷いどころを毎日つくらないための画面。
  */
-function StrategyPanel({ signal, near, day, models, both, onSend, sentIds }) {
+function StrategyPanel({ signal, near, day, models, both, onSend, sentIds, past = false }) {
   const { nBreak, verdict, picks, passed, buyable } = signal;
   return (
     <section className="card strat">
       <div className="card-head">
-        <h2>今日の戦略</h2>
+        {/* 過去の日（新しい日が0件・失敗のときの最新の候補の日を含む）は「今日の」と書かない（運用者の依頼 2026-12-03） */}
+        <h2 data-testid="strategy-heading">{past ? `${fmtDate(day)} の戦略（過去の予測）` : '今日の戦略'}</h2>
         <span className="sub">
           {RULE_JA}（{RULE_SHORT}）がすべて{STRATEGY.agreePct}以上の銘柄を{STRATEGY.topK}件まで。
           翌営業日の寄りで買い、+{STRATEGY.takeProfit}% の指値か

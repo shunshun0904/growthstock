@@ -22,6 +22,7 @@ import {
 } from './lib/store.js';
 import {
   loadPredictions, loadHistory, loadFilings, loadFeatureNames, loadNewSamples, loadNewsLinks, loadScoreDist,
+  loadPredictionStatus,
 } from './lib/predictions.js';
 
 /*
@@ -88,6 +89,8 @@ export default function App() {
   const [manual, setManual] = useState(() => loadManualStocks());
   const [pred, setPred] = useState(null);
   const [predError, setPredError] = useState(null);
+  // 予測の状態（public/data/prediction_status.json）。無ければ null で、状態の枠は出さない（運用者の依頼 2026-12-03）
+  const [predStatus, setPredStatus] = useState(null);
   const [history, setHistory] = useState({ entries: [] });
   const [filings, setFilings] = useState(null);
   const [featureNames, setFeatureNames] = useState({});
@@ -117,6 +120,7 @@ export default function App() {
       .then((d) => { if (!cancelled) setPred(d); })
       .catch((e) => { if (!cancelled) setPredError(e.message); });
     loadHistory().then((h) => { if (!cancelled) setHistory(h); });
+    loadPredictionStatus().then((st) => { if (!cancelled) setPredStatus(st); });
     // 有報・半期報告書（EDINET）。無ければ null のまま（タブは「取り込み待ち」と出す）。タブを隠している間は読まない
     if (isVisible('filings')) loadFilings().then((f) => { if (!cancelled) setFilings(f); });
     // 特徴量の日本語名（効いた特徴量の表示）。読めなければ元の列名のまま
@@ -307,7 +311,7 @@ export default function App() {
           </div>
         )}
 
-        {tab === 'summary' && <SummaryView pred={pred} predError={predError} />}
+        {tab === 'summary' && <SummaryView pred={pred} predError={predError} status={predStatus} />}
         {tab === 'valuation' && <ValuationView />}
         {tab === 'volumeprofile' && <VolumeProfileView predictions={pred} predictionError={predError} />}
         {tab === 'prediction' && (
@@ -327,7 +331,7 @@ export default function App() {
             <div className="empty">予測データを読み込んでいます…</div>
           ) : (
             <PredictionView
-              data={pred} history={history} featureNames={featureNames}
+              data={pred} history={history} featureNames={featureNames} status={predStatus}
               onSendToOctagon={sendToOctagon}
               sentIds={new Set(manual.map((s) => s.id))}
             />

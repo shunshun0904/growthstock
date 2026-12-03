@@ -4,6 +4,8 @@ import { STRATEGY, orderRows, strategySignal } from '../lib/strategy.js';
 import { loadValuations } from '../lib/valuation.js';
 import { SD_SCALE, SUMMARY_AXES, summaryRow, valueScores } from '../lib/summary.js';
 import SummaryRadar from '../components/SummaryRadar.jsx';
+import PredictionStatusCard from '../components/PredictionStatus.jsx';
+import { dayOrigin, predictionStatusView } from '../lib/predictions.js';
 
 /**
  * サマリー（一番左のタブ。運用者の依頼 2026-11-21「パット見で、すべての良し悪しを測りたいので、レーダーチャートで…
@@ -13,7 +15,7 @@ import SummaryRadar from '../components/SummaryRadar.jsx';
  * そろえた六角形を並べる（外側ほど良い。そろえ方は src/lib/summary.js と docs/MODEL_ADOPTION_RULES.md §100）。
  * 並びはブレイク予測と同じ。印（買う候補・95以上）は今日の戦略の規則のまま。買う銘柄は変えない（並べて見るだけ）。
  */
-export default function SummaryView({ pred, predError }) {
+export default function SummaryView({ pred, predError, status = null }) {
   const dates = pred?.dates || [];
   const [day, setDay] = useState(() => pred?.asOf || dates[dates.length - 1]);
   useEffect(() => { if (!day && pred) setDay(pred.asOf || (pred.dates || []).at(-1)); }, [pred, day]);
@@ -36,6 +38,9 @@ export default function SummaryView({ pred, predError }) {
   const items = useMemo(() => rows.map((c) => summaryRow(c, values)), [rows, values]);
   const shortOf = useMemo(() => Object.fromEntries((pred?.models || []).map((m) => [m.algo, m.short || m.algo])), [pred]);
   const nValued = values.size;
+  // 予測の状態（0件・失敗・データ不足の日は一番上に枠を出し、下の候補を過去の予測と区別する。運用者の依頼 2026-12-03）
+  const statusView = useMemo(() => predictionStatusView(pred, status), [pred, status]);
+  const past = useMemo(() => dayOrigin(pred, day, status).past, [pred, day, status]);
 
   if (predError) {
     return <div className="banner warn"><span>⚠</span><div>予測データを読み込めませんでした（{predError}）。</div></div>;
@@ -44,6 +49,7 @@ export default function SummaryView({ pred, predError }) {
 
   return (
     <div className="summary">
+      <PredictionStatusCard view={statusView} compact />
       <section className="card">
         <div className="card-head">
           <h2>サマリー</h2>
@@ -64,6 +70,7 @@ export default function SummaryView({ pred, predError }) {
             <span className="lab">候補</span>
             <strong className="num">{rows.length}</strong> 銘柄
           </div>
+          {past && <span className="badge slate" data-testid="summary-past">{fmtDate(day)} の予測（過去の予測）</span>}
         </div>
         <ul className="summary-defs">
           <li><b>平均・最低値</b>：6本の分類モデル（+10% と +15% の木3本ずつ）それぞれの「過去の分布での位置」（百分位）の平均・最小 ÷ 100</li>

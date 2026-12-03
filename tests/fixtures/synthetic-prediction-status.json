@@ -1,0 +1,96 @@
+{
+ "schemaVersion": 1,
+ "generatedAt": "2026-09-11T10:55:00+00:00",
+ "prediction_date": "2026-09-11",
+ "prediction_status": "success",
+ "no_candidate_reason": null,
+ "raw_bar_count": 3900,
+ "new_high_count": 30,
+ "cooldown_pass_count": 8,
+ "liquidity_pass_count": 6,
+ "market_filter_pass_count": 5,
+ "common_stock_pass_count": 5,
+ "final_candidate_count": 5,
+ "latest_candidate_date": "2026-09-11",
+ "stages": [
+  {
+   "key": "raw_bars",
+   "label": "当日の日足データ",
+   "count": 3900,
+   "active": true
+  },
+  {
+   "key": "new_high",
+   "label": "約78週の高値更新",
+   "count": 30,
+   "active": true
+  },
+  {
+   "key": "cooldown",
+   "label": "20営業日クールダウン適用後",
+   "count": 8,
+   "active": true
+  },
+  {
+   "key": "high_window",
+   "label": "高値の窓が定まる銘柄（上場直後を除く）",
+   "count": 8,
+   "active": true
+  },
+  {
+   "key": "liquidity",
+   "label": "売買代金フィルター適用後（20日平均 0.1億円以上）",
+   "count": 6,
+   "active": true
+  },
+  {
+   "key": "market_cap",
+   "label": "時価総額の帯の適用後",
+   "count": 6,
+   "active": false
+  },
+  {
+   "key": "market_filter",
+   "label": "市場区分フィルター適用後（ETF・REIT などを除く）",
+   "count": 5,
+   "active": true
+  },
+  {
+   "key": "common_stock",
+   "label": "普通株式フィルター適用後（優先株などを除く）",
+   "count": 5,
+   "active": true
+  },
+  {
+   "key": "fund_filter",
+   "label": "財務の条件の適用後",
+   "count": 5,
+   "active": false
+  },
+  {
+   "key": "final",
+   "label": "最終予測候補",
+   "count": 5,
+   "active": true
+  }
+ ],
+ "conditions": {
+  "highWindow": 368,
+  "cooldown": 20,
+  "breakoutRef": "high",
+  "breakoutOnHigh": true,
+  "minTradingValue": 0.1,
+  "marketCap": [
+   null,
+   null
+  ],
+  "excludeMktCodes": [
+   109
+  ],
+  "excludeNonCommon": true,
+  "fundRequirement": "none",
+  "fundQuality": "none"
+ },
+ "detail": null,
+ "run": null
+}

@@ -1020,3 +1020,42 @@ input[type='range']::-moz-range-thumb {
 .sdist-badge { margin-left: 6px; }
 .sdist-dates .btn { padding: 4px 10px; font-size: 12px; }
 .sdist-warn { color: var(--amber); margin: 0 0 var(--s3); max-width: 78ch; }
+
+/* 予測の状態（予測タブとサマリーの一番上。src/components/PredictionStatus.jsx）。予測対象が0件の日・失敗した日・
+   日足が揃わなかった日だけ出す。前の日の予測を最新の予測のように見せないため（運用者の依頼 2026-12-03）。
+   色は既存のトークンだけ。0件は青（正常な結果）、失敗は赤、データ不足は琥珀 */
+.pstatus { display: flex; flex-direction: column; gap: var(--s3); }
+.pstatus-no_candidates { border-color: color-mix(in srgb, var(--blue) 35%, var(--border)); }
+.pstatus-failed { border-color: color-mix(in srgb, var(--red) 45%, var(--border)); }
+.pstatus-data_unavailable { border-color: color-mix(in srgb, var(--amber) 45%, var(--border)); }
+.pstatus .card-head { margin-bottom: 0; }
+.pstatus-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); text-wrap: balance; }
+.pstatus-reason { margin: 0; font-size: 13px; line-height: 1.7; color: var(--text-dim); max-width: 78ch; }
+.pstatus-lab { color: var(--text-faint); }
+.pstatus-note { margin: 0; font-size: 12px; line-height: 1.6; color: var(--text-faint); max-width: 78ch;
+  overflow-wrap: anywhere; }
+.pstatus-facts { margin: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.pstatus-facts > div { border: 1px solid var(--border-soft); border-radius: var(--radius-sm);
+  background: var(--bg-raised); padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pstatus-facts dt { font-size: 11px; letter-spacing: 0.04em; color: var(--text-faint); }
+.pstatus-facts dd { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); }
+.pstatus-stages { font-size: 12.5px; color: var(--text-dim); }
+.pstatus-stages summary { cursor: pointer; font-size: 12px; padding: 2px 0; }
+.pstatus-stages summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pstatus-stages table { width: 100%; max-width: 560px; border-collapse: collapse; margin-top: var(--s2); }
+.pstatus-stages th { text-align: left; font-weight: 500; font-size: 11px; color: var(--text-faint);
+  padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.pstatus-stages td { padding: 5px 8px; border-bottom: 1px solid var(--border-soft); }
+.pstatus-stages th.num, .pstatus-stages td.num { text-align: right; white-space: nowrap; }
+/* 最初に0件になった段（理由の段）だけを目立たせ、その後の0件の段は薄くする */
+.pstatus-stages tr.zero td { color: var(--amber); font-weight: 600; }
+.pstatus-stages tr.after td { color: var(--text-faint); }
+.pstatus-past { margin: 0; }
+.pstatus-meta { margin: 0; font-size: 11px; color: var(--text-faint); }
+.pstatus-meta:empty { display: none; }
+.pstatus-meta .sep { margin: 0 6px; }
+.pstatus-meta a { color: var(--accent); }
+@media (max-width: 600px) {
+  .pstatus-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pstatus-facts dd { font-size: 15px; }
+}
