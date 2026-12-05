@@ -1,28 +1,28 @@
 {
  "schemaVersion": 1,
- "generatedAt": "2026-12-03T10:03:07.594613+00:00",
- "prediction_date": "2026-12-03",
+ "generatedAt": "2026-12-05T06:20:28.420301+00:00",
+ "prediction_date": "2026-12-04",
  "prediction_status": "success",
  "no_candidate_reason": null,
- "raw_bar_count": 4455,
- "new_high_count": 66,
+ "raw_bar_count": 4456,
+ "new_high_count": 58,
  "cooldown_pass_count": 7,
  "liquidity_pass_count": 7,
  "market_filter_pass_count": 7,
  "common_stock_pass_count": 7,
  "final_candidate_count": 7,
- "latest_candidate_date": "2026-12-03",
+ "latest_candidate_date": "2026-12-04",
  "stages": [
   {
    "key": "raw_bars",
    "label": "当日の日足データ",
-   "count": 4455,
+   "count": 4456,
    "active": true
   },
   {
    "key": "new_high",
    "label": "約78週の高値更新",
-   "count": 66,
+   "count": 58,
    "active": true
   },
   {
@@ -93,7 +93,7 @@
  },
  "detail": null,
  "run": {
-  "id": "47079104013",
-  "url": "https://github.com/shunshun0904/growthstock/actions/runs/47079104013"
+  "id": "47487183401",
+  "url": "https://github.com/shunshun0904/growthstock/actions/runs/47487183401"
  }
 }
