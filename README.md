@@ -136,7 +136,9 @@ python3 scripts/backfill_supply_demand.py \
 （ブラウザで開くだけの1枚）に書き出します。**銘柄ごとの値が入るので、図はこのリポジトリにも GitHub Pages にも置きません**（J-Quants の
 データを再配布しないため。運用者には非公開のアーティファクトで渡します）。**参考の表示で、選定には使いません。**
 作り方・集計・読むときの注意は [`docs/CLUSTER_MAP.md`](docs/CLUSTER_MAP.md)、経緯は
-[`docs/MODEL_ADOPTION_RULES.md`](docs/MODEL_ADOPTION_RULES.md) §106。
+[`docs/MODEL_ADOPTION_RULES.md`](docs/MODEL_ADOPTION_RULES.md) §106。予測モデルの候補に限って地図の使い方を前向きに測った結果
+（実験134。候補を眺めるときの「振れ幅の大きい場所」の印としては裏付けあり、購入条件を通った行を絞る・見送る・分散する使い方は
+裏付けなし）は同 §107 と `docs/CLUSTER_MAP.md` §9。
 
 ---
 
