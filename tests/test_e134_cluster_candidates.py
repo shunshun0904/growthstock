@@ -347,6 +347,15 @@ class TestOutcomes(unittest.TestCase):
         self.assertAlmostEqual(out["ret"].iloc[2], -3.0)
         self.assertTrue(np.isnan(out["ret"].iloc[3]))
 
+    def test_no_close_on_the_exit_day_is_not_a_result(self):
+        n = 40
+        closes = [100.0] * 20 + [np.nan] + [100.0] * (n - 21)       # 20営業日目に値が付かなかった
+        bars = self.bars([100.0] * n, closes)
+        day0 = pd.Timestamp(bars["Date"].min())
+        out = E.attach_outcomes(pd.DataFrame({"Code": ["10000"], "Date": [day0]}), bars)
+        self.assertEqual(out[["done", "hit", "loss"]].iloc[0].tolist(), [False, False, False])
+        self.assertTrue(np.isnan(out["ret"].iloc[0]))
+
     def test_shuffle_keeps_each_days_results(self):
         days = bdays("2024-01-01", "2024-02-29")
         df = candidates(days, per_day=7, seed=5)

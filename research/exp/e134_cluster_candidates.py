@@ -305,18 +305,20 @@ def attach_outcomes(df: pd.DataFrame, bars: pd.DataFrame) -> pd.DataFrame:
     """
     売買の成績（今の売り方: 翌営業日の寄りで買い、+TARGET% の指値、届かなければ HOLD 営業日目の終値）。
     done = 結果が出ている（指値到達か満了）、ret = 規則どおりの収益（%）、hit = 指値に届いた、loss = 大きな負け（ret ≤ LOSS）。
-    結果が出ていない行は ret が欠測で、hit・loss は False。
+    結果が出ていない行は ret が欠測で、hit・loss は False。「満了」でも、売る日（HOLD 営業日目）に値が付かず終値が無い行は
+    成績が決まらないので、結果が出ていない行として外す（実データでは 16,675件のうち 3件）。
     """
     fw = LT.forward(bars, df[["Code", "Date"]], target=TARGET, hold=HOLD, fallback="close")
     if len(fw) != len(df):
         raise ValueError("売買の成績の行数が合わない（Code・Date が重なっている）")
     status = fw["status"].to_numpy()
-    done = np.isin(status, [LT.HIT, "満了"])
-    ret = np.where(done, pd.to_numeric(fw["ret"], errors="coerce").to_numpy(dtype=float), np.nan)
+    raw = pd.to_numeric(fw["ret"], errors="coerce").to_numpy(dtype=float)
+    done = np.isin(status, [LT.HIT, "満了"]) & np.isfinite(raw)
+    ret = np.where(done, raw, np.nan)
     out = df.copy()
     out["done"] = done
     out["ret"] = ret
-    out["hit"] = status == LT.HIT
+    out["hit"] = done & (status == LT.HIT)
     out["loss"] = done & (ret <= LOSS)
     return out
 
