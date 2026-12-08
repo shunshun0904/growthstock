@@ -402,6 +402,13 @@ class TestSharedParts(unittest.TestCase):
         self.panel.loc[0, "high52w"] = np.nan
         self.bars = pd.DataFrame({"Date": self.panel["Date"], "Code": self.panel["Code"], "AdjO": 1.0, "AdjC": 1.0})
         self.q = pd.DataFrame({"Code": codes, "x": [1.0, 2.0]})
+        self.fins = pd.DataFrame({"Code": codes, "DiscDate": pd.to_datetime(["2024-01-02", "2024-01-05"])})
+        self.q_calls = []
+
+        def quarterize_panel(fins, data_dir=None, adj=None):
+            # 元の関数の代わり: 全部の決算なら self.q、一部（その日までの決算）ならその行数ぶんの別の表
+            self.q_calls.append((len(fins), None if adj is None else len(adj)))
+            return self.q if fins is self.fins else pd.DataFrame({"Code": fins["Code"].to_numpy(), "x": -1.0})
         self.rr = pd.DataFrame({"Code": self.panel["Code"], "Date": self.panel["Date"],
                                 **{f"ret_o1_{h}": 0.01 * h for h in CM.FWD_HORIZONS}, "other": 0.0})
         self.tx_calls = []
@@ -414,8 +421,9 @@ class TestSharedParts(unittest.TestCase):
             "build_panel": mock.patch.object(E.CM, "build_panel", side_effect=lambda d, log=None: (self.bars, self.panel)),
             "technicals_at": mock.patch.object(E.CM, "technicals_at", side_effect=technicals_at),
             "snapshot_days": mock.patch.object(E.CM, "snapshot_days", side_effect=lambda *a: ["orig"]),
-            "load_parts": mock.patch.object(E.B, "load_parts", side_effect=lambda name, d: pd.DataFrame({"n": [name]})),
-            "quarterize_panel": mock.patch.object(E.B, "quarterize_panel", side_effect=lambda f, d, adj=None: self.q),
+            "load_parts": mock.patch.object(E.B, "load_parts", side_effect=lambda name, d: (
+                self.fins if name == "fins" else pd.DataFrame({"n": [name]}))),
+            "quarterize_panel": mock.patch.object(E.B, "quarterize_panel", side_effect=quarterize_panel),
             "repair_reissued": mock.patch.object(E.B, "repair_reissued",
                                                  side_effect=lambda s, q, f, d=None, adj=None: (s, {"adj": adj})),
             "realized_returns": mock.patch.object(E.lab, "realized_returns", side_effect=lambda b: self.rr),
@@ -425,7 +433,7 @@ class TestSharedParts(unittest.TestCase):
         want = self.days[2:6]
         with contextlib.ExitStack() as stack:
             mocks = {k: stack.enter_context(p) for k, p in self.fakes.items()}
-            before = (E.CM.build_panel, E.CM.technicals_at, E.CM.snapshot_days, E.B.quarterize_panel,
+            before = (E.CM.build_panel, E.CM.technicals_at, E.CM.snapshot_days, E.B.load_parts, E.B.quarterize_panel,
                       E.B.repair_reissued, E.lab.realized_returns)
             with E.shared_parts("dir", want) as state:
                 self.assertEqual(self.tx_calls, [8])        # テクニカル指標は1回だけ（候補のある日 4日 × 2銘柄）
@@ -444,32 +452,41 @@ class TestSharedParts(unittest.TestCase):
                 self.assertEqual(self.tx_calls, [8])        # 引くだけで、計算し直さない
                 with self.assertRaises(RuntimeError):
                     E.CM.technicals_at(panel, pd.DataFrame({"Code": ["99990"], "Date": [want[0]]}), cols)
-                q = E.B.quarterize_panel(None, "dir", adj=None)
+                fins = E.B.load_parts("fins", "dir")
+                self.assertIs(fins, E.B.load_parts("fins", "dir"))     # 決算の表は読み直さない
+                self.assertEqual(E.B.load_parts("bars", "dir")["n"].tolist(), ["bars"])   # ほかの表は元の関数で読む
+                self.assertEqual(self.q_calls, [(2, len(self.panel))])   # 四半期表は全期間の株価で1回だけ作ってある
+                q = E.B.quarterize_panel(fins, "dir", adj="reduced")
                 pd.testing.assert_frame_equal(q, self.q)
                 self.assertIsNot(q, self.q)                 # 写しを返す
+                self.assertEqual(len(self.q_calls), 1)      # 全部の決算での呼び出しは使い回す（作り直さない）
+                # その日までの決算だけの呼び出し（出し直しの付け直しが名前付きの引数で呼ぶ）は、元の関数に回す
+                part = E.B.quarterize_panel(fins[fins["DiscDate"] <= pd.Timestamp("2024-01-03")], data_dir="dir", adj=None)
+                self.assertEqual(part["x"].tolist(), [-1.0])
+                self.assertEqual(self.q_calls[-1], (1, None))
                 rr = E.lab.realized_returns(None)
                 self.assertEqual(sorted(rr["Date"].unique()), sorted(want))
                 self.assertEqual(list(rr.columns), ["Code", "Date"] + [f"ret_o1_{h}" for h in CM.FWD_HORIZONS])
                 _, info = E.B.repair_reissued("s", "q", "f", "dir", adj="reduced")
                 self.assertEqual(len(info["adj"]), len(self.panel))   # 出し直しの付け直しには全期間の株価を渡す
-            after = (E.CM.build_panel, E.CM.technicals_at, E.CM.snapshot_days, E.B.quarterize_panel,
+            after = (E.CM.build_panel, E.CM.technicals_at, E.CM.snapshot_days, E.B.load_parts, E.B.quarterize_panel,
                      E.B.repair_reissued, E.lab.realized_returns)
-            self.assertEqual([a is b for a, b in zip(before, after)], [True] * 6)
+            self.assertEqual([a is b for a, b in zip(before, after)], [True] * 7)
             self.assertEqual(mocks["build_panel"].call_count, 1)
-            self.assertEqual(mocks["quarterize_panel"].call_count, 1)
+            self.assertEqual(mocks["quarterize_panel"].call_count, 2)   # 全部の決算で1回 + その日までの決算で1回
 
     def test_restored_after_an_error(self):
         with contextlib.ExitStack() as stack:
             for p in self.fakes.values():
                 stack.enter_context(p)
-            before = (E.CM.build_panel, E.CM.technicals_at, E.CM.snapshot_days, E.B.quarterize_panel,
+            before = (E.CM.build_panel, E.CM.technicals_at, E.CM.snapshot_days, E.B.load_parts, E.B.quarterize_panel,
                       E.B.repair_reissued, E.lab.realized_returns)
             with self.assertRaises(KeyError):
                 with E.shared_parts("dir", self.days[:3]):
                     raise KeyError("x")
-            after = (E.CM.build_panel, E.CM.technicals_at, E.CM.snapshot_days, E.B.quarterize_panel,
+            after = (E.CM.build_panel, E.CM.technicals_at, E.CM.snapshot_days, E.B.load_parts, E.B.quarterize_panel,
                      E.B.repair_reissued, E.lab.realized_returns)
-            self.assertEqual([a is b for a, b in zip(before, after)], [True] * 6)
+            self.assertEqual([a is b for a, b in zip(before, after)], [True] * 7)
 
 
 class TestUniverseDays(unittest.TestCase):
@@ -679,6 +696,11 @@ class TestRun(unittest.TestCase):
         res, _ = self.run_quiet(df)
         n_done = int(df["done"].sum())
         self.assertEqual(res["base"]["all"], n_done)
+        rates = res["rates"]["all"]                         # 結果が出ている行だけの件数と成績
+        self.assertEqual(rates["n"], n_done)
+        self.assertAlmostEqual(rates["loss"], float(df.loc[df["done"], "loss"].mean() * 100.0))
+        self.assertAlmostEqual(rates["ret"], float(df.loc[df["done"], "ret"].mean()))
+        self.assertEqual(E.base_stats(df, np.zeros(len(df), dtype=bool))["n"], 0)
         tab = res["tables"]["both"]["all"]
         self.assertEqual(sum(r["n"] for r in tab), int((df["done"] & df["cl_both"].notna()).sum()))
 

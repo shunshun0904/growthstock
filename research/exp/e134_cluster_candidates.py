@@ -129,8 +129,12 @@ def _trim() -> None:
 def shared_parts(data_dir: str, dates: Sequence, note: Callable[[str], None] = _quiet):
     """
     cluster_map.assemble を日付のかたまりごとに呼ぶあいだ、日付に依らない部品を1回だけ作って使い回す
-    （株価の表・決算の四半期表・テクニカル指標・その後のリターン）。assemble が呼ぶ関数を差し替え、抜けるときに元に戻す。
+    （株価の表・決算の表と四半期表・テクニカル指標・その後のリターン）。assemble が呼ぶ関数を差し替え、抜けるときに元に戻す。
     差し替えるのは計算の置き場だけで、値は同じ（main の確かめ: 地図の時点の表と、同じ日の値が一致する）。
+
+    決算の四半期表（build_dataset.quarterize_panel）を使い回すのは、assemble が「全部の決算」で呼ぶときだけ。
+    出し直しの付け直し（repair_reissued -> as_of_panel_rows）は、同じ関数を「その日までに開示された決算だけ」で呼ぶので、
+    そちらは元の関数にそのまま回す（ここも使い回すと、後から出た版の値が過去の行に入る）。
 
     yield するのは入れ物（dict）。"days" に、次の assemble が使う日付を入れてから assemble を呼ぶ。
 
@@ -152,11 +156,11 @@ def shared_parts(data_dir: str, dates: Sequence, note: Callable[[str], None] = _
                          "AdjO": pd.Series(dtype=float), "AdjC": pd.Series(dtype=float)})
     _trim()
     note(f"その後のリターン {len(rr):,}行")
-    fins = B.load_parts("fins", data_dir)
+    load, quarterize = B.load_parts, B.quarterize_panel
+    fins_all = load("fins", data_dir)
     adj_full = panel[["Code", "Date", "close_raw", "close"]].copy()
-    q = B.quarterize_panel(fins, data_dir, adj=adj_full)
-    del fins
-    note(f"決算の四半期表 {len(q):,}行")
+    q_all = quarterize(fins_all, data_dir, adj=adj_full)
+    note(f"決算の四半期表 {len(q_all):,}行")
     tx_cols = [c for c in CM.COLS + CM.EXTRA_COLS if c.startswith("tx_")]
     on_dates = np.isin(panel["Date"].to_numpy().astype("datetime64[ns]"), want)
     keys = panel.loc[on_dates & panel["high52w"].notna().to_numpy(), ["Code", "Date"]].reset_index(drop=True)
@@ -174,36 +178,43 @@ def shared_parts(data_dir: str, dates: Sequence, note: Callable[[str], None] = _
     state: Dict[str, Optional[Sequence]] = {"days": None}
     repair = B.repair_reissued
 
-    def build_panel(data_dir_, log_=None):
+    # 差し替える関数の引数の名前は元の関数と同じにする（名前付きで呼ばれても通るように）
+    def build_panel(data_dir, log=None):
         return bars, panel
 
-    def quarterize_panel(fins_, data_dir_, adj=None):
-        return q.copy()
+    def load_parts(prefix, data_dir):
+        # assemble が毎回読む決算の表は、同じものを返す（下の quarterize_panel が「全部の決算」の呼び出しだと見分ける）
+        return fins_all if prefix == "fins" else load(prefix, data_dir)
 
-    def repair_reissued(samples, q_, fins_, data_dir_=data_dir, adj=None):
-        return repair(samples, q_, fins_, data_dir_, adj=adj_full)
+    def quarterize_panel(fins, data_dir=data_dir, adj=None):
+        if fins is fins_all:
+            return q_all.copy()
+        return quarterize(fins, data_dir, adj=adj)      # その日までの決算だけの呼び出し（出し直しの付け直し）
 
-    def technicals_at(panel_, keys_, cols=None, codes_per_chunk=None):
-        k = pd.DataFrame({"Code": keys_["Code"].astype(str).to_numpy(),
-                          "Date": pd.to_datetime(keys_["Date"]).to_numpy().astype("datetime64[ns]")})
+    def repair_reissued(samples, q, fins, data_dir=data_dir, adj=None):
+        return repair(samples, q, fins, data_dir, adj=adj_full)
+
+    def technicals_at(panel, keys, cols=None, codes_per_chunk=None):
+        k = pd.DataFrame({"Code": keys["Code"].astype(str).to_numpy(),
+                          "Date": pd.to_datetime(keys["Date"]).to_numpy().astype("datetime64[ns]")})
         m = k.merge(tx, on=["Code", "Date"], how="left", indicator=True)
         if len(m) != len(k) or not (m["_merge"] == "both").all():
             raise RuntimeError("テクニカル指標の使い回しに無い行がある（日付の渡し方が違う）")
         return m[list(cols) if cols is not None else tx_cols].astype(float).reset_index(drop=True)
 
-    def realized_returns(bars_):
+    def realized_returns(bars):
         return rr.copy()
 
-    def snapshot_days(days_, step, count):
+    def snapshot_days(days, step=None, count=None):
         if state["days"] is None:
             raise RuntimeError("日付が入っていない（state['days'] に入れてから assemble を呼ぶ）")
         return sorted((pd.Timestamp(d) for d in state["days"]), reverse=True)
 
-    saved = [(CM, "build_panel"), (CM, "technicals_at"), (CM, "snapshot_days"),
+    saved = [(CM, "build_panel"), (CM, "technicals_at"), (CM, "snapshot_days"), (B, "load_parts"),
              (B, "quarterize_panel"), (B, "repair_reissued"), (lab, "realized_returns")]
     originals = [getattr(mod, name) for mod, name in saved]
     CM.build_panel, CM.technicals_at, CM.snapshot_days = build_panel, technicals_at, snapshot_days
-    B.quarterize_panel, B.repair_reissued = quarterize_panel, repair_reissued
+    B.load_parts, B.quarterize_panel, B.repair_reissued = load_parts, quarterize_panel, repair_reissued
     lab.realized_returns = realized_returns
     try:
         yield state
@@ -705,13 +716,22 @@ def pair_line(name: str, r: Dict, v: Optional[Dict] = None) -> str:
     return s
 
 
-def base_line(name: str, df: pd.DataFrame, rows: np.ndarray) -> str:
+def base_stats(df: pd.DataFrame, rows: np.ndarray) -> Dict[str, float]:
+    """rows の行のうち結果が出ているものの件数と成績（loss・hit は %、ret は1取引の平均 %）。"""
     m = np.asarray(rows, dtype=bool) & df["done"].to_numpy(dtype=bool)
     n = int(m.sum())
     if not n:
+        return {"n": 0, "loss": np.nan, "hit": np.nan, "ret": np.nan}
+    return {"n": n, "loss": float(df["loss"].to_numpy()[m].mean() * 100.0),
+            "hit": float(df["hit"].to_numpy()[m].mean() * 100.0), "ret": float(df["ret"].to_numpy()[m].mean())}
+
+
+def base_line(name: str, df: pd.DataFrame, rows: np.ndarray) -> str:
+    s = base_stats(df, rows)
+    if not s["n"]:
         return f"  {name}: 0件"
-    return (f"  {name}: {n:,}件・大きな負け {df['loss'].to_numpy()[m].mean() * 100:.1f}%・+{TARGET:g}% に届いた "
-            f"{df['hit'].to_numpy()[m].mean() * 100:.1f}%・1取引の平均 {df['ret'].to_numpy()[m].mean():+.2f}%")
+    return (f"  {name}: {s['n']:,}件・大きな負け {s['loss']:.1f}%・+{TARGET:g}% に届いた {s['hit']:.1f}%・"
+            f"1取引の平均 {s['ret']:+.2f}%")
 
 
 def _plain(o):
@@ -778,6 +798,8 @@ def run(df: pd.DataFrame, days: np.ndarray, sector: np.ndarray) -> Dict:
         log(base_line(f"{name}（前向きの期間・過去の分布の百分位）", df, rows))
     res["base"] = {"all": int(done.sum()), "screen_pass": int((done & (screen >= LINE)).sum()),
                    **{name: int((rows & done).sum()) for name, rows in sets.items()}}
+    res["rates"] = {"all": base_stats(df, np.ones(n, dtype=bool)), "screen_pass": base_stats(df, screen >= LINE),
+                    **{name: base_stats(df, rows) for name, rows in sets.items()}}
 
     for mode in CM.MODES:
         col = f"cl_{mode}"
