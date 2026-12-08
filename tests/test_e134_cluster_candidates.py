@@ -6,7 +6,8 @@
 - 前向きの期間: 過去 = 期間の最初の営業日より前に売買の結果が出ている行。百分位は過去の分布で付ける
 - 印: 過去の行だけで決める（全体より 2SE を超えて大きな負けが多いクラスタ。件数の下限つき）
 - 差と SE: 平均の差と、月でまとめた頑健な標準誤差（手で計算した値と合う）
-- 判定（厳しめ）: ① 差が正 ② 半分を超える期間で同じ向き ③ 差が 2SE を超える。3つともで「使える」
+- 判定（厳しめ）: ① 差が正 ② 半分を超える期間で同じ向き ③ 差が 2SE を超える ④ 同じ日の中で成績を入れ替えた回の差の
+  上位 2.5% に入る。4つともで「使える」。銘柄の違いは ④ を通り、日の違い（地合い）だけの差は ①②③ がそろっても ④ で落ちる
 - 組: 選定日の差が 19営業日以内・別の銘柄。早いほうが先
 - 売買の成績: +10% に届けば +10%、届かなければ 20営業日目の終値。結果が出ていない行は数えない
 - 全営業日の表: かたまりごとに置き、日付が同じなら読むだけ。差し替えた関数は元に戻る
@@ -674,7 +675,8 @@ class TestRun(unittest.TestCase):
             self.assertEqual(sorted(k for k in res[part] if k != "sector"), sorted(CM.MODES))
         self.assertEqual(sorted(res["verdict"]["both"]), ["A_all", "A_pass", "B_pass", "C_pass"])
         self.assertEqual(len(res["tables"]["tech"]["all"]), CM.K)
-        self.assertIn("判定（厳しめ", text)
+        self.assertIn("①②③ がそろったか", text)
+        self.assertNotIn("使える", text)                    # 判定は ④ を足してから出す（run だけでは出さない）
         for code in self.df["Code"].unique():
             self.assertNotIn(code, text)                    # 銘柄は出さない
         json.dumps(E._plain(res))                           # 集計は json に書ける
@@ -712,6 +714,113 @@ class TestRun(unittest.TestCase):
         self.assertEqual(E.base_stats(df, np.zeros(len(df), dtype=bool))["n"], 0)
         tab = res["tables"]["both"]["all"]
         self.assertEqual(sum(r["n"] for r in tab), int((df["done"] & df["cl_both"].notna()).sum()))
+
+
+class TestShuffleTest(unittest.TestCase):
+    """判定の ④: 同じ日の中で成績を入れ替えた回の差と比べる。"""
+
+    def setUp(self):
+        self.days = bdays("2021-01-04", "2023-06-30")
+        self.df = candidates(self.days, per_day=10, seed=3)
+        self.sector = np.array([str(int(c) % 5) for c in self.df["cl_fund"]], dtype=object)
+
+    def quiet(self, fn, *args, **kw):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            out = fn(*args, **kw)
+        return out, buf.getvalue()
+
+    def test_permutation_p(self):
+        self.assertAlmostEqual(E.permutation_p(5.0, [1.0, 2.0, 3.0]), 1 / 4)        # どの回よりも大きい
+        self.assertAlmostEqual(E.permutation_p(2.0, [1.0, 2.0, 3.0, float("nan"), None]), 3 / 6)   # 同じ値は「以上」。欠測は数えない
+        self.assertAlmostEqual(E.permutation_p(0.5, [1.0, 2.0]), 1.0)
+        self.assertTrue(np.isnan(E.permutation_p(float("nan"), [1.0, 2.0])))        # 実際のデータで比べられない
+        self.assertTrue(np.isnan(E.permutation_p(None, [1.0, 2.0])))
+
+    def test_cells(self):
+        res, _ = self.quiet(E.run, self.df, self.days, self.sector)
+        cells = E.judged_cells(res)
+        want = ([f"A/{m}/{n}" for m in CM.MODES for n in ("候補の全部", "惜しい帯以上", "通った行")]
+                + [f"B/{m}/{n}" for m in CM.MODES for n in ("通った行", "惜しい帯以上")]
+                + [f"C/{m}/{n}" for m in list(CM.MODES) + ["sector"] for n in ("候補の全部", "惜しい帯以上", "通った行")])
+        self.assertEqual(sorted(cells), sorted(want))
+        for part, name in E.VERDICT_CELLS.values():        # 判定する枠は、比べた枠の中にある
+            for m in CM.MODES:
+                self.assertIn(f"{part}/{m}/{name}", cells)
+
+    def test_stock_level_difference_passes(self):
+        # 同じ日の中で、テクニカルの地図の C3 の銘柄だけが大きな負けになりやすい（銘柄の違い）
+        df = self.df.copy()
+        rng = np.random.default_rng(11)
+        hurt = (df["cl_tech"] == 2) & (rng.random(len(df)) < 0.3)
+        df.loc[hurt, "ret"] = -20.0
+        df.loc[hurt, "hit"] = False
+        df["loss"] = df["ret"] <= E.LOSS
+        res, _ = self.quiet(E.run, df, self.days, self.sector)
+        self.assertTrue(res["verdict"]["tech"]["A_all"])
+        perm = E.shuffle_test(df, self.days, self.sector, res, n=40, workers=2)
+        self.assertEqual(E._SHARED, {})                     # 使い終わったら持たない
+        cell = perm["A/tech/候補の全部"]
+        self.assertEqual(cell["shuffles"], 40)
+        self.assertAlmostEqual(cell["p"], 1 / 41)           # 入れ替えた 40回のどれよりも大きい
+        # 入れ替えた回にも差の一部は残る（C3 の多い日は負けが多い日になる）が、実際の差には届かない
+        self.assertLess(cell["null_q975"], cell["diff"])
+        self.assertLess(cell["null_mean"], 0.5 * cell["diff"])
+        final = E.final_verdict(res, perm)
+        self.assertEqual(final["tech"]["A_all"], {"three": True, "p": cell["p"], "beyond_day": True, "ok": True})
+        self.assertFalse(final["both"]["A_all"]["ok"])      # 仕込んでいない地図
+        _, text = self.quiet(E.report_shuffles, res, perm, final)
+        self.assertIn("テクニカルだけ: A 注意の印 候補の全部 使える", text)
+        self.assertIn("テクニカル＋ファンダ: A 注意の印 候補の全部 裏付けなし", text)
+        for code in df["Code"].unique():
+            self.assertNotIn(code, text)
+        json.dumps(E._plain({"shuffle": perm, "final": final}))
+        one = E.shuffle_test(df, self.days, self.sector, res, n=3, workers=1)    # 並べずに回しても同じ
+        again = E.shuffle_test(df, self.days, self.sector, res, n=3, workers=2)
+        self.assertEqual(json.dumps(E._plain(one), sort_keys=True), json.dumps(E._plain(again), sort_keys=True))
+
+    def test_day_level_difference_does_not_pass(self):
+        # 「悪い日」は候補の多くがテクニカルの地図の C3 に居て、その日はどの候補も大きな負けになりやすい。
+        # 同じ日の中ではクラスタと成績は無関係（日の違いだけ）。①②③ はそろうが、④ で落ちる
+        df = self.df.copy()
+        rng = np.random.default_rng(5)
+        day_id = pd.factorize(df["Date"])[0]
+        bad = (rng.random(day_id.max() + 1) < 0.3)[day_id]
+        other = df["cl_tech"].where(df["cl_tech"] != 2, 3.0)
+        df["cl_tech"] = np.where(rng.random(len(df)) < np.where(bad, 0.8, 0.1), 2.0, other)
+        hurt = bad & (rng.random(len(df)) < 0.4)
+        df.loc[hurt, "ret"] = -20.0
+        df.loc[hurt, "hit"] = False
+        df["loss"] = df["ret"] <= E.LOSS
+        res, _ = self.quiet(E.run, df, self.days, self.sector)
+        self.assertTrue(res["verdict"]["tech"]["A_all"])    # 日の違いだけでも ①②③ はそろう
+        perm = E.shuffle_test(df, self.days, self.sector, res, n=40, workers=2)
+        cell = perm["A/tech/候補の全部"]
+        self.assertGreater(cell["p"], 0.1)
+        self.assertGreater(cell["null_ok"], 30)             # 入れ替えた回でも ①②③ がそろう（物差しが日の違いを拾う）
+        self.assertGreater(cell["null_mean"], 0.7 * cell["diff"])
+        final = E.final_verdict(res, perm)
+        self.assertTrue(final["tech"]["A_all"]["three"])
+        self.assertFalse(final["tech"]["A_all"]["beyond_day"])
+        self.assertFalse(final["tech"]["A_all"]["ok"])
+        _, text = self.quiet(E.report_shuffles, res, perm, final)
+        self.assertIn("テクニカルだけ: A 注意の印 候補の全部 裏付けなし", text)
+        self.assertIn("その日の地合いで説明できる差と区別できない", text)
+
+    def test_nothing_to_compare(self):
+        # 実際のデータで印が付かない枠は p が欠測で、④ は通らない
+        res, _ = self.quiet(E.run, self.df, self.days, self.sector)
+        perm = E.shuffle_test(self.df, self.days, self.sector, res, n=3)
+        final = E.final_verdict(res, perm)
+        for m in CM.MODES:
+            for k, (part, name) in E.VERDICT_CELLS.items():
+                cell = perm[f"{part}/{m}/{name}"]
+                if not np.isfinite(cell["diff"]):
+                    self.assertTrue(np.isnan(cell["p"]))
+                    self.assertFalse(final[m][k]["beyond_day"])
+                self.assertEqual(final[m][k]["ok"], final[m][k]["three"] and final[m][k]["beyond_day"])
+        _, text = self.quiet(E.report_shuffles, res, perm, final)
+        self.assertIn("判定（厳しめ", text)
 
 
 if __name__ == "__main__":

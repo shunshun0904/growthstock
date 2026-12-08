@@ -29,12 +29,23 @@
   「前向き」の期間は半年（1〜6月・7〜12月）。過去 = その期間の最初の営業日より前に売買の結果が出ている行。
   百分位は過去の行のスコアの分布で付け直す（画面の物差し = 全期間の分布は参考）。
 
+判定に足した条件 ④（2026-12-08。本番の成績を見る前。§107-0）
+  物差しの確かめ（--placebo 0: 成績を同じ日の候補の中で入れ替える）で、①②③ が 12個のうち 4個でそろった。入れ替えは同じ日の
+  中だけなので「日による違い」は残る。候補がどのクラスタに多いかも、大きな負けの出やすさも日（地合い）で変わるので、
+  ①②③ は「その日の地合い」と「同じ日の中での銘柄の違い」を分けていなかった。地図を今の選定で使うのは、その日の候補のうち
+  どれを買うか・見送るか・同時に持つかを決める場面なので、要るのは同じ日の中での違い。そこで
+    ④ 同じ日の中の入れ替えを SHUFFLES 回（乱数 0, 1, ...）回し、実際の差が、入れ替えた回の差の上位 2.5% に入る
+       （p = (1 + 実際の差以上だった回数) / (1 + 回数) ≤ PERM_P）
+  を足し、「使える」は ①②③④ がそろったときだけにした（厳しくする方向だけの変更）。①②③ がそろって ④ が欠けたら、
+  「差はあるが、その日の地合いで説明できる差と区別できない」と読む。
+
 公開ログには集計だけ（件数・平均・割合）。銘柄・日付ごとの値は出さない。全営業日の表（銘柄ごとの値）は research/_data の下に
 置く（.gitignore。公開しない）。
 
-    exp=e134_cluster_candidates.py            # 全部（表が無ければ作る。16GB の機械で 30〜40分）
+    exp=e134_cluster_candidates.py            # 全部（表が無ければ作る。16GB の機械で 40〜50分）
     exp=e134_cluster_candidates.py --build-only   # 全営業日の表だけ作る
-    exp=e134_cluster_candidates.py --placebo 0    # 成績を同じ日の候補の中で入れ替えて回す（物差しの確かめ）
+    exp=e134_cluster_candidates.py --placebo 0    # 成績を同じ日の候補の中で入れ替えて回す（物差しの確かめ。④ は回さない）
+    exp=e134_cluster_candidates.py --shuffles 0   # ④ を回さない（①②③ だけを見る）
 """
 from __future__ import annotations
 
@@ -43,7 +54,9 @@ import contextlib
 import ctypes
 import gc
 import glob
+import io
 import json
+import multiprocessing
 import os
 import resource
 import sys
@@ -89,6 +102,9 @@ PERIOD_MIN_N = 5
 PERIOD_MIN_PAIRS = 30
 #: 分散の目安（C）: 選定日の差がこの営業日数以内の2件（翌営業日に買って 20営業日目まで持つので、19営業日以内なら保有が重なる）
 PAIR_WINDOW = HOLD - 1
+#: 判定の ④（2026-12-08 に足した。§107-0）: 同じ日の中の入れ替えの回数と、実際の差が入れ替えた回の差のどこまで上なら通すか（片側）
+SHUFFLES = 200
+PERM_P = 0.025
 
 DATA_DIR = lab.DATA_DIR
 #: 全営業日の表の置き場（銘柄ごとの値。公開しない）と、1かたまりの日数
@@ -492,8 +508,8 @@ def compare_marks(y: np.ndarray, mark: np.ndarray, rows: np.ndarray, period: np.
 
 def judge(diff: float, se: float, ups: int, periods: int) -> Dict[str, bool]:
     """
-    厳しめの判定。① 差が狙いの向き（正）② 半分を超える期間で同じ向き（periods // 2 + 1 以上）③ 差が Z × SE を超える。
-    3つともそろったときだけ ok。
+    厳しめの判定の ①②③。① 差が狙いの向き（正）② 半分を超える期間で同じ向き（periods // 2 + 1 以上）③ 差が Z × SE を超える。
+    3つともそろったときだけ ok。判定はこれに ④（shuffle_test・final_verdict）を足して決める。
     """
     c1 = bool(np.isfinite(diff) and diff > 0)
     c2 = bool(periods > 0 and ups >= periods // 2 + 1)
@@ -875,18 +891,135 @@ def run(df: pd.DataFrame, days: np.ndarray, sector: np.ndarray) -> Dict:
         log(pair_line(name, r, v))
         res["C"]["sector"][name] = {"pairs": r, "judge": v}
 
-    # --- 判定のまとめ
-    log("\n■ 判定（厳しめ: ① 差が狙いの向き ② 半分を超える期間で同じ向き ③ 差が 2SE を超える。3つともで「使える」）")
+    # --- ①②③ のまとめ（判定は、これに ④ を足して決める。final_verdict）
+    log("\n■ ①②③ がそろったか（① 差が狙いの向き ② 半分を超える期間で同じ向き ③ 差が 2SE を超える）")
     for mode in CM.MODES:
         ja = CM.MODE_JA[mode]
-        a_all = res["A"][mode]["候補の全部"]["judge"]["ok"]
-        a_pass = res["A"][mode]["通った行"]["judge"]["ok"]
-        b_pass = res["B"][mode]["通った行"]["judge"]["ok"]
-        c_pass = res["C"][mode]["通った行"]["judge"]["ok"]
-        res["verdict"][mode] = {"A_all": a_all, "A_pass": a_pass, "B_pass": b_pass, "C_pass": c_pass}
-        log(f"  {ja}: A 注意の印 候補の全部 {'使える' if a_all else '裏付けなし'}・通った行 {'使える' if a_pass else '裏付けなし'} / "
-            f"B 見送りの目安 {'使える' if b_pass else '裏付けなし'} / C 分散の目安 {'使える' if c_pass else '裏付けなし'}")
+        res["verdict"][mode] = {k: bool(res[part][mode][name]["judge"]["ok"]) for k, (part, name) in VERDICT_CELLS.items()}
+        v = res["verdict"][mode]
+        log(f"  {ja}: A 注意の印 候補の全部 {_three(v['A_all'])}・通った行 {_three(v['A_pass'])} / "
+            f"B 見送りの目安 {_three(v['B_pass'])} / C 分散の目安 {_three(v['C_pass'])}")
     return res
+
+
+#: 判定する枠（名前 -> 使い方と行）。A は候補の全部と通った行、B・C は通った行
+VERDICT_CELLS: Dict[str, Tuple[str, str]] = {"A_all": ("A", "候補の全部"), "A_pass": ("A", "通った行"),
+                                             "B_pass": ("B", "通った行"), "C_pass": ("C", "通った行")}
+
+
+def _three(ok: bool) -> str:
+    return "そろった" if ok else "そろわない"
+
+
+# --------------------------------------------------------------------------- 判定の ④（同じ日の中の入れ替え）
+
+def judged_cells(res: Dict) -> Dict[str, Dict]:
+    """
+    run の返り値から、比べた枠ごとの大きな負けの差（A・B は印あり − 印なし、C は同じ − 違う）と、①②③ がそろったかを抜き出す。
+    枠の名前は "A/both/候補の全部" の形（C には業種で分けた "C/sector/..." も入る）。
+    """
+    out: Dict[str, Dict] = {}
+    for part in ("A", "B"):
+        for mode, d in res[part].items():
+            for name, x in d.items():
+                if name != "picked":
+                    out[f"{part}/{mode}/{name}"] = {"diff": x["loss"]["diff"], "ok": bool(x["judge"]["ok"])}
+    for mode, d in res["C"].items():
+        for name, x in d.items():
+            out[f"C/{mode}/{name}"] = {"diff": x["pairs"]["diff"], "ok": bool(x["judge"]["ok"])}
+    return out
+
+
+def permutation_p(real: float, null: Sequence[float]) -> float:
+    """
+    実際の差 real が、入れ替えた回の差 null の中でどれだけ上か（片側）。p = (1 + real 以上だった回数) / (1 + 回数)。
+    入れ替えた回で差が出せなかった回（印が付かない・片方が空で欠測）は「real 以上ではない」と数える。
+    real が欠測（実際のデータで比べられない）なら p も欠測。
+    """
+    if real is None or not np.isfinite(real):
+        return float("nan")
+    null = np.asarray([np.nan if v is None else v for v in null], dtype=float)
+    b = int((np.isfinite(null) & (null >= real)).sum())
+    return (1.0 + b) / (1.0 + len(null))
+
+
+_SHARED: Dict = {}
+
+
+def _shuffled_cells(seed: int) -> Dict[str, Dict]:
+    """成績を同じ日の候補の中で入れ替えて（乱数 seed）、同じ手順（run）を回したときの枠ごとの差。表示は出さない。"""
+    with contextlib.redirect_stdout(io.StringIO()):
+        res = run(shuffle_outcomes(_SHARED["df"], seed), _SHARED["days"], _SHARED["sector"])
+    return judged_cells(res)
+
+
+def shuffle_test(df: pd.DataFrame, days: np.ndarray, sector: np.ndarray, real: Dict, n: int = SHUFFLES,
+                 workers: int = 1) -> Dict[str, Dict]:
+    """
+    判定の ④。成績を同じ日の候補の中で入れ替える（乱数 0〜n−1）たびに、印を決めるところから同じ手順を回し、実際の差
+    （real = run の返り値）が、入れ替えた回の差の中でどこに来るかを枠ごとに出す。入れ替えは同じ日の中だけなので、
+    日による違い（地合い）は入れ替えた回にも残る。実際の差がそれを超えていなければ、地図は同じ日の中の銘柄を分けていない。
+    返すのは枠ごとの {diff, p, null_n（差が出せた回数）, null_mean, null_q975, null_ok（①②③ がそろった回数）, shuffles}。
+    """
+    _SHARED.update(df=df, days=days, sector=sector)
+    try:
+        seeds = list(range(n))
+        if workers > 1 and n > 1:
+            with multiprocessing.get_context("fork").Pool(workers) as pool:
+                cells = pool.map(_shuffled_cells, seeds, chunksize=1)
+        else:
+            cells = [_shuffled_cells(seed) for seed in seeds]
+    finally:
+        _SHARED.clear()
+    out: Dict[str, Dict] = {}
+    for key, r in judged_cells(real).items():
+        null = np.asarray([np.nan if c[key]["diff"] is None else c[key]["diff"] for c in cells], dtype=float)
+        fin = null[np.isfinite(null)]
+        out[key] = {"diff": r["diff"], "p": permutation_p(r["diff"], null), "null_n": int(len(fin)),
+                    "null_mean": float(fin.mean()) if len(fin) else np.nan,
+                    "null_q975": float(np.quantile(fin, 0.975)) if len(fin) else np.nan,
+                    "null_ok": int(sum(c[key]["ok"] for c in cells)), "shuffles": int(n)}
+    return out
+
+
+def final_verdict(res: Dict, perm: Dict[str, Dict], line: float = PERM_P) -> Dict[str, Dict[str, Dict]]:
+    """
+    判定。①②③（res["verdict"]）に ④（perm の p が line 以下 = 実際の差が、同じ日の中で入れ替えた回の差の上位に入る）を足す。
+    4つともそろったときだけ ok（「使える」）。
+    """
+    out: Dict[str, Dict[str, Dict]] = {}
+    for mode in CM.MODES:
+        out[mode] = {}
+        for k, (part, name) in VERDICT_CELLS.items():
+            p = perm[f"{part}/{mode}/{name}"]["p"]
+            three = bool(res["verdict"][mode][k])
+            beyond_day = bool(np.isfinite(p) and p <= line)
+            out[mode][k] = {"three": three, "p": p, "beyond_day": beyond_day, "ok": three and beyond_day}
+    return out
+
+
+def report_shuffles(res: Dict, perm: Dict[str, Dict], final: Dict[str, Dict[str, Dict]]) -> None:
+    """④ の集計と、判定を表示する。"""
+    n = next(iter(perm.values()))["shuffles"] if perm else 0
+    log(f"\n■ ④ 同じ日の中の入れ替え {n}回（成績を同じ日の候補の中で入れ替え、印を決めるところから回し直す。大きな負けの差）")
+    log("    枠 | 実際の差 | 入れ替えた回の差の平均・上位2.5%の線（差が出せた回数）| p | 入れ替えた回で ①②③ がそろった回数")
+    names = dict(CM.MODE_JA)
+    names["sector"] = "17業種（参考）"
+    for key, r in perm.items():
+        part, mode, name = key.split("/")
+        diff = "比べられない" if not np.isfinite(r["diff"] if r["diff"] is not None else np.nan) else f"{r['diff']:+.2f}pt"
+        null = (f"{r['null_mean']:+.2f}pt・{r['null_q975']:+.2f}pt（{r['null_n']}回）" if r["null_n"] else "差が出せた回なし")
+        p = f"{r['p']:.3f}" if np.isfinite(r["p"]) else "—"
+        log(f"    {part}・{names[mode]}・{name} | {diff} | {null} | {p} | {r['null_ok']}/{r['shuffles']}")
+    log(f"\n■ 判定（厳しめ: ①②③ がそろい、④ p ≤ {PERM_P:g} のときだけ「使える」）")
+    word = {True: "使える", False: "裏付けなし"}
+    for mode in CM.MODES:
+        v = final[mode]
+        log(f"  {CM.MODE_JA[mode]}: A 注意の印 候補の全部 {word[v['A_all']['ok']]}・通った行 {word[v['A_pass']['ok']]} / "
+            f"B 見送りの目安 {word[v['B_pass']['ok']]} / C 分散の目安 {word[v['C_pass']['ok']]}")
+        for k, x in v.items():
+            if x["three"] and not x["beyond_day"]:
+                log(f"    {k}: ①②③ はそろったが ④ に届かない（その日の地合いで説明できる差と区別できない）")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -897,7 +1030,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="地図の時点の表（cluster_map.py が置いたもの。無ければ作って置く）")
     ap.add_argument("--build-only", action="store_true", help="全営業日の表だけ作って終わる")
     ap.add_argument("--placebo", type=int, default=None, metavar="SEED",
-                    help="成績を同じ日の候補の中で入れ替えて回す（物差しの確かめ。判定は「裏付けなし」になるはず）")
+                    help="成績を同じ日の候補の中で入れ替えて回す（物差しの確かめ。①②③ だけを出し、④ は回さない）")
+    ap.add_argument("--shuffles", type=int, default=SHUFFLES, help="④ の入れ替えの回数（0 で回さない）")
+    ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1), help="④ を並べて回す数")
     ap.add_argument("--out", default=os.path.join(CM.OUT_DIR, "e134.json"), help="集計の書き出し先")
     args = ap.parse_args(argv)
 
@@ -969,11 +1104,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     sector = sectors_at(df[["Code", "Date"]], args.data_dir)
     log(f"  業種（17業種）が分かる候補 {int((sector != '').sum()):,} / {len(df):,}")
     res = run(df, days, sector)
+    if args.placebo is None and args.shuffles > 0:
+        stamp(f"④ 同じ日の中の入れ替え {args.shuffles}回を回す（{args.workers}並列）")
+        perm = shuffle_test(df, days, sector, res, args.shuffles, args.workers)
+        res["shuffle"] = perm
+        res["final"] = final_verdict(res, perm)
+        report_shuffles(res, perm, res["final"])
+    else:
+        log("\n  （④ は回していない。判定は出さない）")
     res["checks"] = checks
     res["placebo"] = args.placebo
     res["decided"] = {"loss": LOSS, "line": LINE, "near": NEAR, "target": TARGET, "hold": HOLD, "z": Z,
                       "flag_min_n": FLAG_MIN_N, "skip_min_n": SKIP_MIN_N, "pair_window": PAIR_WINDOW,
-                      "min_train_rows": MIN_TRAIN_ROWS, "period_months": PERIOD_MONTHS}
+                      "min_train_rows": MIN_TRAIN_ROWS, "period_months": PERIOD_MONTHS,
+                      "shuffles": args.shuffles, "perm_p": PERM_P}
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as fh:
         json.dump(_plain(res), fh, ensure_ascii=False, indent=1)
