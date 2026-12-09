@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-実験135: 新しいブレイクの間隔（BREAKOUT_COOLDOWN。直前の78週高値の更新から何営業日あいた日を数えるか）を 20 → 60 営業日に
+実験136: 新しいブレイクの間隔（BREAKOUT_COOLDOWN。直前の78週高値の更新から何営業日あいた日を数えるか）を 20 → 60 営業日に
 すると、ラベルの比率・+10% の LightGBM（探索し直し）・選ぶ銘柄の実収益がどう変わるか。検証だけ。本番は変えない。
 
 運用者の問い（2026-12-08）「ブレイク判定で、間隔の条件をいま20営業日に設定してますが、1決算分ということで、60営業日にすると
 どうなるかみたいです。ねらいとしては、ただのじわじわあげる長期上昇トレンドではなくカップウィズハンドル型の業績改善型のブレイクを
 検知したいからです。ラベルの比率がまずどう変わるか確認したいです」。ラベルの比率を見たあとの運用者の選択（同日、AskUserQuestion）:
 「60日版でモデル比較」「実験として残す」、続けて「lgbmのみでいいですが、ハイパーパラメータのチューニングから実施してほしいです」、
-判定は「実験90と同じ」（docs/MODEL_ADOPTION_RULES.md §106）。
+判定は「実験90と同じ」（docs/MODEL_ADOPTION_RULES.md §109）。
+番号: はじめ実験135（e135_cooldown60.py・§106）として書き、公開側の実験135 と衝突したので 136 に振り直した（§109 の注記）。
 
 母集団（どちらも78週高値の更新日。列・ラベルの定義は同じ）
   D20  いまの本番: 直前20営業日に更新が無い日（BREAKOUT_COOLDOWN = 20）
@@ -50,9 +51,9 @@
   2. 探索の CV  3. 本番と同じ作りの out-of-fold（D60 の行）  4. 窓ごとの差  5. §7  6. 規則の成績  7. 判定のまとめ
   8. 窓ごとの値
 
-    exp=e135_cooldown60.py                    （1回で終わる見込み。止まったら同じ引数でもう1回 = 続きから）
-ラベルの比率だけ: exp=e135_cooldown60.py args="--dry"
-試運転:           exp=e135_cooldown60.py args="--tag e135smoke --n-trials 2 --shifts 0 --seeds 42"
+    exp=e136_cooldown60.py                    （1回で終わる見込み。止まったら同じ引数でもう1回 = 続きから）
+ラベルの比率だけ: exp=e136_cooldown60.py args="--dry"
+試運転:           exp=e136_cooldown60.py args="--tag e136smoke --n-trials 2 --shifts 0 --seeds 42"
 
 探索・out-of-fold は research/_data/oof/<tag>_* に置き（Run Experiment が actions/cache で引き継ぐ）、同じデータ・同じ
 パラメータなら次の回はそれを読む。--budget-min（既定 290分）を過ぎたら新しい計算を始めずに、そろった分だけ報告する。
@@ -126,7 +127,7 @@ BOOT = 2000
 BAND_EDGES = (NOW_GAP, 40, NEW_GAP, 90, 120, 250, B.HIGH_WINDOW, 10 ** 9)
 BAND_NAMES = ("21〜40", "41〜60", "61〜90", "91〜120", "121〜250", f"251〜{B.HIGH_WINDOW}", f"{B.HIGH_WINDOW + 1}〜")
 NO_BASE = "前の更新なし"
-TAG = "e135"
+TAG = "e136"
 DEADLINE: float | None = None
 TIMED_OUT = False
 
@@ -818,7 +819,7 @@ def production_params(cols: list) -> dict | None:
 
 def main(argv=None) -> int:
     global TAG, DEADLINE
-    ap = argparse.ArgumentParser(description="実験135: ブレイクの間隔を 20 → 60 営業日にしたときのラベルの比率と +10% の LightGBM")
+    ap = argparse.ArgumentParser(description="実験136: ブレイクの間隔を 20 → 60 営業日にしたときのラベルの比率と +10% の LightGBM")
     ap.add_argument("--n-trials", type=int, default=N_TRIALS)
     ap.add_argument("--shifts", default=",".join(map(str, SHIFTS)))
     ap.add_argument("--seeds", default=",".join(map(str, SEEDS)))
@@ -837,7 +838,7 @@ def main(argv=None) -> int:
     cols = F.columns(BASE_PRESET)
 
     print("=" * 78)
-    print(f"実験135 ブレイクの間隔を {NOW_GAP} → {NEW_GAP} 営業日にしたときのラベルの比率と +10% の LightGBM（探索し直し）"
+    print(f"実験136 ブレイクの間隔を {NOW_GAP} → {NEW_GAP} 営業日にしたときのラベルの比率と +10% の LightGBM（探索し直し）"
           "（本番は変えない）")
     print(f"  列: {BASE_PRESET} {len(cols)}列 指紋 {F.signature(cols)}"
           f"{'' if BASE_PRESET == F.DEFAULT_PRESET else '（いまの既定とは違う）'}")

@@ -15,11 +15,11 @@ sys.path.insert(0, os.path.join(ROOT, "research"))
 sys.path.insert(0, os.path.join(ROOT, "research", "exp"))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
-import e136_rule_gap60 as E  # noqa: E402
+import e137_rule_gap60 as E  # noqa: E402
 import e41_stop_loss as E41  # noqa: E402
 import e90_close_breakout as E90  # noqa: E402
 import live_track as LT  # noqa: E402
-from test_e135_cooldown60 import synthetic_bars  # noqa: E402
+from test_e136_cooldown60 import synthetic_bars  # noqa: E402
 
 
 class TestDecided(unittest.TestCase):
@@ -197,7 +197,7 @@ class TestMain(unittest.TestCase):
             with contextlib.redirect_stdout(buf):
                 E.main(["--perm", "100"])
             out = buf.getvalue()
-            with open(os.path.join(tmp, "e136_summary.json"), encoding="utf-8") as fh:
+            with open(os.path.join(tmp, "e137_summary.json"), encoding="utf-8") as fh:
                 summary = json.load(fh)
         for part in ("■ 1.", "■ 2.", "■ 3.", "■ 4.", "■ 5.", "(a)", "(b)", "(c)", "(d)", "A60 − A"):
             self.assertIn(part, out)
