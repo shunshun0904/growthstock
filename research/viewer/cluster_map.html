@@ -1,0 +1,1389 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>銘柄クラスタ地図</title>
+<meta name="claude:search" content="銘柄クラスタ地図。テクニカル指標と直近の決算の数字が似ている銘柄ほど近くに置いた散布図で、78週の新高値からの日数や、過去のリターン・その後のリターンの大小で色を付ける。時点、特徴の組み合わせ、図法（t-SNE・主成分）、2次元と3次元を切り替え、クラスタごとの集計と銘柄の表を読む。株式のクラスタリングの可視化。">
+<style>
+/* 配置: 見出し → 要約 → 操作の行 → 地図（左）と凡例・銘柄の詳細（右） → クラスタの表 → 銘柄の表 → 作り方 */
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --ink: #191919;
+  --ink-2: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11, 11, 11, 0.10);
+  --wash: rgba(11, 11, 11, 0.04);
+  --accent: #257de0;
+  --accent-ink: #1757ac;
+  --mute: #c2c2c2;
+  --s1: #257de0;
+  --s2: #f47230;
+  --s3: #00b894;
+  --nh0: #0e3d7e;
+  --nh1: #2370cd;
+  --nh2: #84b9f3;
+  --div-neg: #257de0;
+  --div-pos: #ec4647;
+  --div-mid: #efefef;
+  --seq-1: #cce3fd;
+  --seq-2: #84b9f3;
+  --seq-3: #338ced;
+  --seq-4: #1b64be;
+  --seq-5: #0e3d7e;
+  --font: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Noto Sans JP", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --ink: #efefef;
+    --ink-2: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --border: rgba(255, 255, 255, 0.10);
+    --wash: rgba(255, 255, 255, 0.05);
+    --accent: #338ced;
+    --accent-ink: #6aabf1;
+    --mute: #474747;
+    --s1: #338ced;
+    --s2: #e76624;
+    --s3: #00a888;
+    --nh0: #9dc8f7;
+    --nh1: #338ced;
+    --nh2: #1757ac;
+    --div-neg: #338ced;
+    --div-pos: #eb6263;
+    --div-mid: #383838;
+    --seq-1: #0e3d7e;
+    --seq-2: #1b64be;
+    --seq-3: #338ced;
+    --seq-4: #84b9f3;
+    --seq-5: #cce3fd;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b;
+  --surface: #191919;
+  --ink: #efefef;
+  --ink-2: #9c9c9c;
+  --grid: #303030;
+  --axis: #474747;
+  --border: rgba(255, 255, 255, 0.10);
+  --wash: rgba(255, 255, 255, 0.05);
+  --accent: #338ced;
+  --accent-ink: #6aabf1;
+  --mute: #474747;
+  --s1: #338ced;
+  --s2: #e76624;
+  --s3: #00a888;
+  --nh0: #9dc8f7;
+  --nh1: #338ced;
+  --nh2: #1757ac;
+  --div-neg: #338ced;
+  --div-pos: #eb6263;
+  --div-mid: #383838;
+  --seq-1: #0e3d7e;
+  --seq-2: #1b64be;
+  --seq-3: #338ced;
+  --seq-4: #84b9f3;
+  --seq-5: #cce3fd;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-text-size-adjust: 100%;
+}
+.wrap { max-width: 1320px; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 16px; }
+header h1 { font-size: 22px; line-height: 1.3; margin: 0 0 4px; font-weight: 700; text-wrap: balance; }
+header p { margin: 0; color: var(--ink-2); max-width: 70ch; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.card > h2 { font-size: 15px; margin: 0 0 8px; font-weight: 700; }
+.card > h2 small { font-weight: 400; color: var(--ink-2); font-size: 12px; margin-left: 6px; }
+.sub { color: var(--ink-2); font-size: 12px; }
+#summary { display: flex; flex-direction: column; gap: 4px; }
+#summary p { margin: 0; max-width: 90ch; }
+#summary b { font-weight: 700; }
+
+/* 操作の行 */
+.controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; }
+.ctl { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ctl > span, .ctl > label { font-size: 11px; color: var(--ink-2); }
+.seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--axis); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button {
+  flex: 1 1 auto; font: inherit; font-size: 13px; color: var(--ink); background: transparent; border: 0;
+  box-shadow: -1px 0 0 var(--axis), 0 -1px 0 var(--axis); padding: 5px 10px; min-height: 30px; cursor: pointer; white-space: nowrap;
+}
+.seg button:hover { background: var(--wash); }
+.seg button:focus-visible { outline-offset: -2px; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+select, input[type="search"] {
+  font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 8px;
+  padding: 5px 8px; min-height: 32px; max-width: 100%;
+}
+input[type="search"] { width: 190px; }
+.check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; min-height: 32px; cursor: pointer; }
+button:focus-visible, select:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn {
+  font: inherit; font-size: 13px; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 8px;
+  padding: 4px 10px; min-height: 32px; cursor: pointer;
+}
+.btn:hover { background: var(--wash); }
+
+/* 地図 */
+.main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+@media (max-width: 980px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.mapcard { padding: 12px; }
+.maphead { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
+.maphead h2 { font-size: 15px; margin: 0; }
+.maptools { display: flex; gap: 6px; align-items: center; }
+.stage { position: relative; width: 100%; height: clamp(340px, 62vw, 660px); border-radius: 8px; overflow: hidden; }
+canvas#map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: pan-y; cursor: crosshair; }
+canvas#map.drag { cursor: grabbing; }
+#tip {
+  position: absolute; pointer-events: none; z-index: 3; background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+  border-radius: 8px; padding: 7px 9px; font-size: 12px; line-height: 1.45; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16); max-width: 260px;
+}
+#tip[hidden] { display: none; }
+#tip .t1 { font-weight: 700; font-size: 13px; }
+#tip .t2 { color: var(--ink-2); }
+#tip .row { display: flex; justify-content: space-between; gap: 12px; }
+#tip .row span:last-child { font-variant-numeric: tabular-nums; }
+.mapnote { margin: 6px 2px 0; }
+.mapnote p { margin: 0; max-width: 100ch; }
+#searchbox { position: relative; }
+#hits {
+  position: absolute; top: 100%; left: 0; z-index: 5; margin-top: 4px; min-width: 260px; max-width: 320px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); overflow: hidden;
+}
+#hits[hidden] { display: none; }
+#hits button { display: flex; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--ink); background: transparent; border: 0; padding: 6px 10px; cursor: pointer; }
+#hits button:hover, #hits button:focus-visible { background: var(--wash); }
+#hits .code { color: var(--ink-2); font-variant-numeric: tabular-nums; flex: none; }
+
+/* 凡例と銘柄の詳細 */
+.side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+#legend h2 { margin-bottom: 6px; }
+.lg-row { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 2px 0; }
+.lg-row .sw { width: 12px; height: 12px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px var(--border); }
+.lg-row .n { margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ramp { height: 12px; border-radius: 6px; box-shadow: 0 0 0 1px var(--border); }
+.ramp-ticks { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; margin-top: 3px; }
+#detail .name { font-size: 16px; font-weight: 700; line-height: 1.35; }
+#detail .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
+.chip { font-size: 12px; border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; color: var(--ink-2); background: var(--wash); white-space: nowrap; }
+.kv { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-size: 13px; }
+.kv dt { color: var(--ink-2); }
+.kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.feat-h { font-size: 12px; color: var(--ink-2); margin: 12px 0 4px; font-weight: 700; }
+.feat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; font-size: 12px; align-items: baseline; }
+.feat .lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feat .val { font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.pbar { grid-column: 1 / -1; position: relative; height: 5px; background: var(--grid); border-radius: 3px; margin: 1px 0 5px; }
+.pbar i { position: absolute; top: 0; bottom: 0; background: var(--accent); border-radius: 3px; }
+.pbar::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--ink-2); }
+.near { display: flex; flex-direction: column; gap: 2px; }
+.near button { display: flex; justify-content: space-between; gap: 8px; font: inherit; font-size: 13px; color: var(--accent-ink); background: transparent; border: 0; padding: 2px 0; cursor: pointer; text-align: left; }
+.near button:hover { text-decoration: underline; }
+.near button span:last-child { color: var(--ink-2); font-variant-numeric: tabular-nums; flex: none; }
+
+/* 表 */
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 6px 8px; border-bottom: 1px solid var(--grid); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; vertical-align: middle; }
+th { color: var(--ink-2); font-weight: 600; font-size: 12px; border-bottom: 1px solid var(--axis); position: sticky; top: 0; background: var(--surface); }
+th.l, td.l { text-align: left; }
+td.desc { white-space: normal; min-width: 230px; max-width: 380px; font-size: 12px; line-height: 1.5; }
+#lt-table td.desc { min-width: 300px; }
+#lt-table td, #lt-table th { padding-left: 6px; padding-right: 6px; }
+th.grp { text-align: center; border-bottom: 1px solid var(--grid); color: var(--ink); }
+th.grp.l { text-align: left; }
+th.sep, td.sep { border-left: 1px solid var(--grid); }
+#cl-table td { padding-top: 4px; padding-bottom: 4px; }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--ink); }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: var(--wash); }
+tbody tr.on { background: var(--wash); box-shadow: inset 3px 0 0 var(--accent); }
+tr.total td { border-top: 1px solid var(--axis); border-bottom: 0; color: var(--ink-2); cursor: default; }
+canvas.mini { width: 56px; height: 56px; display: block; border-radius: 6px; background: var(--page); }
+.cid { display: inline-block; min-width: 30px; text-align: center; font-weight: 700; border: 1px solid var(--axis); border-radius: 6px; padding: 0 6px; }
+.hi, .lo { display: block; }
+.hi::before { content: "高い "; color: var(--ink-2); font-size: 11px; }
+.lo::before { content: "低い "; color: var(--ink-2); font-size: 11px; }
+.liftbar { display: inline-block; vertical-align: middle; width: 56px; height: 6px; background: var(--grid); border-radius: 3px; position: relative; margin-left: 6px; }
+.liftbar i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); border-radius: 3px; }
+.liftbar::after { content: ""; position: absolute; top: -2px; bottom: -2px; left: 33.3%; width: 1px; background: var(--ink-2); }
+.dbar { display: inline-block; vertical-align: middle; width: 52px; height: 8px; position: relative; margin-left: 8px; background: var(--grid); border-radius: 4px; }
+.dbar i { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+.dbar i.neg { background: var(--div-neg); }
+.dbar i.pos { background: var(--div-pos); }
+.dbar::after { content: ""; position: absolute; top: -2px; bottom: -2px; left: 50%; width: 1px; background: var(--ink-2); }
+.sharebar { display: inline-block; vertical-align: middle; width: 48px; height: 6px; background: var(--grid); border-radius: 3px; position: relative; margin-left: 6px; }
+.sharebar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; }
+.sharebar i.pos { background: var(--div-pos); }
+.sharebar i.neg { background: var(--div-neg); }
+.sharebar::after { content: ""; position: absolute; top: -2px; bottom: -2px; left: 50%; width: 1px; background: var(--ink-2); }
+.tablehead { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.tablehead .pick { display: flex; align-items: center; gap: 8px; }
+.tablenote { margin: 0 0 8px; max-width: 100ch; }
+.tablehead h2 { margin: 0; font-size: 15px; }
+.more { margin-top: 10px; }
+.notes h3 { font-size: 13px; margin: 12px 0 2px; }
+.notes p, .notes li { max-width: 86ch; color: var(--ink); }
+.notes ul { margin: 4px 0; padding-left: 20px; }
+.notes .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 4px 24px; }
+#err { color: var(--ink); }
+@media (max-width: 520px) {
+  .wrap { padding: 14px 16px 36px; }
+  .card { padding: 12px; }
+  .controls .ctl { width: 100%; }
+  .controls .seg { display: flex; }
+  .seg button, .btn, select, input[type="search"] { min-height: 40px; }
+  select, input[type="search"] { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>銘柄クラスタ地図</h1>
+    <p id="lead">テクニカル指標と直近の決算の数字が似ている銘柄ほど、近くに置いた地図です。</p>
+  </header>
+
+  <section class="card" id="summary" aria-live="polite"><p class="sub">データを読んでいます。</p></section>
+
+  <section class="card controls" aria-label="表示の切り替え">
+    <div class="ctl"><span>時点</span><div class="seg" id="c-view" role="group" aria-label="時点"></div></div>
+    <div class="ctl"><span>地図に使う特徴</span><div class="seg" id="c-mode" role="group" aria-label="地図に使う特徴"></div></div>
+    <div class="ctl"><span>図法</span><div class="seg" id="c-method" role="group" aria-label="図法"></div></div>
+    <div class="ctl"><span>次元</span><div class="seg" id="c-dim" role="group" aria-label="次元"></div></div>
+    <div class="ctl"><label for="c-color">色</label><select id="c-color"></select></div>
+    <div class="ctl"><span>&nbsp;</span><label class="check" for="c-rel"><input type="checkbox" id="c-rel"> 全体の中央値との差で塗る</label></div>
+    <div class="ctl"><label for="c-sector">業種で絞る</label><select id="c-sector"></select></div>
+    <div class="ctl" id="searchbox"><label for="c-search">銘柄を探す</label><input type="search" id="c-search" placeholder="コードか社名" autocomplete="off"><div id="hits" hidden></div></div>
+  </section>
+
+  <div class="main">
+    <section class="card mapcard">
+      <div class="maphead">
+        <h2 id="maptitle">地図</h2>
+        <div class="maptools">
+          <label class="check" for="c-labels"><input type="checkbox" id="c-labels" checked> クラスタ番号</label>
+          <button class="btn" id="b-zin" type="button" aria-label="拡大">＋</button>
+          <button class="btn" id="b-zout" type="button" aria-label="縮小">−</button>
+          <button class="btn" id="b-reset" type="button">表示を戻す</button>
+        </div>
+      </div>
+      <div class="stage" id="stage">
+        <canvas id="map" role="img" aria-label="銘柄の散布図。点が銘柄で、似た銘柄ほど近くにある。値は下の表で読める。"></canvas>
+        <div id="tip" hidden></div>
+      </div>
+      <div class="sub mapnote" id="mapnote"></div>
+    </section>
+
+    <div class="side">
+      <section class="card" id="legend"><h2>凡例</h2><div id="legend-body"></div></section>
+      <section class="card" id="detail"><h2>銘柄</h2><div id="detail-body"><p class="sub">地図の点か、下の表の行を選ぶと、その銘柄の数字と、似ている銘柄が出ます。</p></div></section>
+    </div>
+  </div>
+
+  <section class="card">
+    <div class="tablehead">
+      <h2 id="cl-title">クラスタの集計</h2>
+      <span class="sub" id="cl-note"></span>
+    </div>
+    <div class="scroll"><table id="cl-table"></table></div>
+  </section>
+
+  <section class="card">
+    <div class="tablehead">
+      <h2 id="lt-title">その後のリターンは続いているか</h2>
+      <div class="pick"><span class="sub">その後の営業日数</span><div class="seg" id="c-hz" role="group" aria-label="その後の営業日数"></div></div>
+    </div>
+    <p class="sub tablenote" id="lt-note"></p>
+    <div class="scroll"><table id="lt-table"></table></div>
+  </section>
+
+  <section class="card">
+    <div class="tablehead">
+      <h2 id="st-title">銘柄の表</h2>
+      <span class="sub" id="st-note"></span>
+    </div>
+    <div class="scroll"><table id="st-table"></table></div>
+    <div class="more"><button class="btn" id="b-more" type="button">さらに表示</button></div>
+  </section>
+
+  <section class="card notes" id="notes"></section>
+  <p id="err" hidden></p>
+</div>
+
+<script id="payload" type="application/json">__DATA__</script>
+<script>
+(function () {
+  "use strict";
+
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
+  var META = null, P = [], F = {}, VIEWS = [];
+  var S = { view: 0, mode: "both", method: "ts", dim: 2, color: "nh", rel: false, cluster: -1, sector: -1, sel: -1,
+            hover: -1, labels: true, sortKey: null, sortDir: -1, rows: 60, horizon: 20 };
+  var V = { zoom: 1, panX: 0, panY: 0, yaw: -0.55, pitch: 0.32 };
+  var C = {};            // 画面の色（CSS の変数から読む）
+  var canvas, ctx, DPR = 1, W = 0, H = 0;
+  var screen = { x: null, y: null, idx: null };   // 直近に描いた点の画面上の位置（当たり判定用）
+
+  // ---------------------------------------------------------------- 色
+  function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function readColors() {
+    ["page", "surface", "ink", "ink-2", "grid", "axis", "accent", "mute", "s1", "s2", "s3", "nh0", "nh1", "nh2",
+     "div-neg", "div-pos", "div-mid", "seq-1", "seq-2", "seq-3", "seq-4", "seq-5"].forEach(function (k) { C[k] = cssVar("--" + k); });
+    C.seq = [C["seq-1"], C["seq-2"], C["seq-3"], C["seq-4"], C["seq-5"]].map(toLab);
+    C.neg = toLab(C["div-neg"]); C.pos = toLab(C["div-pos"]); C.mid = toLab(C["div-mid"]);
+  }
+  function hexToRgb(h) {
+    h = h.replace("#", "");
+    if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    return [parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255];
+  }
+  function lin(c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  function gam(c) { c = Math.max(0, Math.min(1, c)); return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055; }
+  function toLab(hex) {   // sRGB -> OKLab
+    var c = hexToRgb(hex), r = lin(c[0]), g = lin(c[1]), b = lin(c[2]);
+    var l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    var m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    var s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+  }
+  function labCss(L) {   // OKLab -> "rgb(r,g,b)"
+    var l = Math.pow(L[0] + 0.3963377774 * L[1] + 0.2158037573 * L[2], 3);
+    var m = Math.pow(L[0] - 0.1055613458 * L[1] - 0.0638541728 * L[2], 3);
+    var s = Math.pow(L[0] - 0.0894841775 * L[1] - 1.2914855480 * L[2], 3);
+    var r = gam(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s);
+    var g = gam(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
+    var b = gam(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
+    return "rgb(" + Math.round(r * 255) + "," + Math.round(g * 255) + "," + Math.round(b * 255) + ")";
+  }
+  function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+  function divColor(t) {   // t: -1（下落）〜 +1（上昇）。真ん中は灰色
+    t = Math.max(-1, Math.min(1, t));
+    return labCss(t < 0 ? mix(C.mid, C.neg, -t) : mix(C.mid, C.pos, t));
+  }
+  function seqColor(t) {   // t: 0（低い）〜 1（高い）
+    t = Math.max(0, Math.min(1, t));
+    var k = t * (C.seq.length - 1), i = Math.min(C.seq.length - 2, Math.floor(k));
+    return labCss(mix(C.seq[i], C.seq[i + 1], k - i));
+  }
+
+  // ---------------------------------------------------------------- 数字の書き方
+  function fmt(v, digits, unit) {
+    if (v === null || v === undefined || !isFinite(v)) return "—";
+    return v.toLocaleString("ja-JP", { minimumFractionDigits: digits, maximumFractionDigits: digits }) + (unit || "");
+  }
+  function pct(v, digits) {
+    if (v === null || v === undefined || !isFinite(v)) return "—";
+    var d = digits === undefined ? 1 : digits;
+    return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d) + "%";
+  }
+  function pt(v, digits) {
+    if (v === null || v === undefined || !isFinite(v)) return "—";
+    var d = digits === undefined ? 1 : digits;
+    return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d) + "pt";
+  }
+  function share(v) { return v === null || v === undefined || !isFinite(v) ? "—" : (v * 100).toFixed(1) + "%"; }
+  function cname(c) { return "C" + (c + 1); }
+  function nhText(p) {
+    var k = p[F.nh], d = p[F.nhd];
+    if (k === 0) return "当日に新高値";
+    if (k < 3 && d !== null) return d + "営業日前に新高値";
+    return d === null ? "新高値なし" : d + "営業日前";
+  }
+  var NH_LABEL = ["当日に新高値", "直近5営業日に新高値", "直近20営業日に新高値", "それ以外"];
+
+  // ---------------------------------------------------------------- データ
+  function boot() {
+    var raw = $("payload").textContent.trim();
+    if (raw && raw !== "null") { try { init(JSON.parse(raw)); } catch (e) { fail(e); } return; }
+    fetch("data.json").then(function (r) {
+      if (!r.ok) throw new Error("data.json を読めません（" + r.status + "）");
+      return r.json();
+    }).then(init).catch(fail);
+  }
+  function fail(e) {
+    var box = $("err");
+    box.hidden = false;
+    box.textContent = "データを読めませんでした。ページを開き直してください。（" + (e && e.message ? e.message : e) + "）";
+    clear($("summary"));
+    $("summary").appendChild(el("p", "sub", "データを読めませんでした。"));
+  }
+  function init(arr) {
+    META = arr[0];
+    P = arr.slice(1);
+    META.fields.forEach(function (name, i) { F[name] = i; });
+    VIEWS = META.views.map(function () { return { idx: [], rank: {}, med: {} }; });
+    for (var i = 0; i < P.length; i++) VIEWS[P[i][F.d]].idx.push(i);
+    if (!META.has_tsne) S.method = "pca";
+    canvas = $("map");
+    ctx = canvas.getContext("2d");
+    readColors();
+    buildControls();
+    bindEvents();
+    resize();
+    refresh();
+  }
+
+  // 同じ時点の銘柄の中での順位（0〜1。欠測は null）。地図の入力と同じ決め方
+  function ranks(v, key) {
+    var view = VIEWS[v];
+    if (view.rank[key]) return view.rank[key];
+    var idx = view.idx, col = F[key], vals = [];
+    for (var i = 0; i < idx.length; i++) { var x = P[idx[i]][col]; if (x !== null) vals.push([x, i]); }
+    vals.sort(function (a, b) { return a[0] - b[0]; });
+    var out = new Array(idx.length).fill(null), n = vals.length, a = 0;
+    while (a < n) {
+      var b = a;
+      while (b + 1 < n && vals[b + 1][0] === vals[a][0]) b++;
+      var r = ((a + b) / 2 + 0.5) / n;
+      for (var j = a; j <= b; j++) out[vals[j][1]] = r;
+      a = b + 1;
+    }
+    view.rank[key] = out;
+    return out;
+  }
+  function median(v, key) {
+    var view = VIEWS[v];
+    if (view.med[key] !== undefined) return view.med[key];
+    var col = F[key], vals = [];
+    view.idx.forEach(function (i) { if (P[i][col] !== null) vals.push(P[i][col]); });
+    vals.sort(function (a, b) { return a - b; });
+    var n = vals.length, m = n ? (n % 2 ? vals[(n - 1) / 2] : (vals[n / 2 - 1] + vals[n / 2]) / 2) : null;
+    view.med[key] = m;
+    return m;
+  }
+  function quantileAbs(v, key, center, q) {
+    var col = F[key], vals = [];
+    VIEWS[v].idx.forEach(function (i) { if (P[i][col] !== null) vals.push(Math.abs(P[i][col] - center)); });
+    if (!vals.length) return 1;
+    vals.sort(function (a, b) { return a - b; });
+    return vals[Math.min(vals.length - 1, Math.floor(q * vals.length))];
+  }
+  function niceCeil(x) {
+    var steps = [1, 2, 3, 5, 8, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200, 300, 500];
+    for (var i = 0; i < steps.length; i++) if (x <= steps[i]) return steps[i];
+    return Math.ceil(x / 100) * 100;
+  }
+  function modeMeta() { return META.by_mode[S.mode]; }
+  function viewMeta() { return META.views[S.view]; }
+  function clKey() { return F["cl_" + S.mode]; }
+  function featMeta(key) {
+    for (var i = 0; i < META.features.length; i++) if (META.features[i].key === key) return META.features[i];
+    return null;
+  }
+
+  // ---------------------------------------------------------------- 色の決め方
+  function colorOptions() {
+    var out = [{ key: "nh", label: "新高値（78週）からの日数", group: "新高値" }];
+    META.trail.forEach(function (h) { out.push({ key: "tr" + h, label: "過去" + h + "営業日のリターン", group: "過去のリターン" }); });
+    viewMeta().fwd.forEach(function (h) { out.push({ key: "fw" + h, label: "その後" + h + "営業日のリターン", group: "その後のリターン（この時点から）" }); });
+    META.features.forEach(function (f) {
+      out.push({ key: "f_" + f.key, label: f.label, group: (f.block === "tech" ? "テクニカル: " : "ファンダ: ") + f.group });
+    });
+    out.push({ key: "mcap", label: "時価総額", group: "そのほか" });
+    out.push({ key: "none", label: "色を付けない", group: "そのほか" });
+    return out;
+  }
+  function colorLabel() {
+    var o = colorOptions();
+    for (var i = 0; i < o.length; i++) if (o[i].key === S.color) return o[i].label;
+    return "";
+  }
+  function isReturn() { return S.color.slice(0, 2) === "tr" || S.color.slice(0, 2) === "fw"; }
+  // 色のはたらき: 点ごとの {fill, key（大きいほど上に描く）, big（強調して大きく描く）, text（数字の書き方）}
+  function painter() {
+    var v = S.view, idx = VIEWS[v].idx, n = idx.length, fill = new Array(n), key = new Float32Array(n), big = new Uint8Array(n);
+    var info = { kind: "none", title: colorLabel() };
+    var i, p;
+    if (S.color === "nh") {
+      var cols = [C.nh0, C.nh1, C.nh2, C.mute], counts = [0, 0, 0, 0];
+      for (i = 0; i < n; i++) { var k = P[idx[i]][F.nh]; fill[i] = cols[k]; key[i] = 3 - k; big[i] = k < 3 ? 1 : 0; counts[k]++; }
+      info = { kind: "nh", title: "78週の新高値を付けてからの日数", colors: cols, counts: counts };
+    } else if (isReturn()) {
+      var col = F[S.color], center = S.rel ? (median(v, S.color) || 0) : 0;
+      var clip = niceCeil(quantileAbs(v, S.color, center, 0.95));
+      for (i = 0; i < n; i++) {
+        p = P[idx[i]][col];
+        if (p === null) { fill[i] = C.mute; key[i] = -1; } else { var t = (p - center) / clip; fill[i] = divColor(t); key[i] = Math.abs(t); }
+      }
+      info = { kind: "div", title: colorLabel(), clip: clip, center: center, rel: S.rel };
+    } else if (S.color === "none") {
+      for (i = 0; i < n; i++) { fill[i] = C.mute; key[i] = 0; }
+      info = { kind: "none", title: "色なし" };
+    } else {
+      var rk = ranks(v, S.color === "mcap" ? "mcap" : S.color);
+      for (i = 0; i < n; i++) {
+        if (rk[i] === null) { fill[i] = C.mute; key[i] = -1; } else { fill[i] = seqColor(rk[i]); key[i] = rk[i]; }
+      }
+      var fm = S.color === "mcap" ? { label: "時価総額", unit: "億円" } : featMeta(S.color.slice(2));
+      info = { kind: "seq", title: fm.label + (fm.unit ? "（" + fm.unit + "）" : ""), key: S.color === "mcap" ? "mcap" : S.color };
+    }
+    return { fill: fill, key: key, big: big, info: info };
+  }
+  function valueText(p) {
+    if (S.color === "nh") return ["新高値", nhText(p)];
+    if (isReturn()) return [colorLabel(), pct(p[F[S.color]])];
+    if (S.color === "mcap") return ["時価総額", fmt(p[F.mcap], 0, "億円")];
+    if (S.color === "none") return null;
+    var f = featMeta(S.color.slice(2));
+    return [f.label, fmt(p[F[S.color]], f.digits, f.unit)];
+  }
+  function passes(p) {
+    if (S.cluster >= 0 && p[clKey()] !== S.cluster) return false;
+    if (S.sector >= 0 && p[F.s17] !== S.sector) return false;
+    return true;
+  }
+
+  // ---------------------------------------------------------------- 座標
+  function coordKeys(dim) {
+    var m = S.mode, d = dim || S.dim;
+    if (S.method === "pca") return d === 3 ? ["pca_" + m + "_x", "pca_" + m + "_y", "pca_" + m + "_z"] : ["pca_" + m + "_x", "pca_" + m + "_y"];
+    return d === 3 ? ["ts3_" + m + "_x", "ts3_" + m + "_y", "ts3_" + m + "_z"] : ["ts2_" + m + "_x", "ts2_" + m + "_y"];
+  }
+  var FIT = null;   // 2次元の地図で、点の広がり（真ん中と半分の幅）。時点・特徴・図法を変えたら数え直す
+  function fitBounds() {
+    var idx = VIEWS[S.view].idx, keys = coordKeys(2), kx = F[keys[0]], ky = F[keys[1]];
+    var x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (var i = 0; i < idx.length; i++) {
+      var x = P[idx[i]][kx], y = P[idx[i]][ky];
+      if (x === null || y === null) continue;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (!isFinite(x0)) return { cx: 0, cy: 0, hw: 1, hh: 1 };
+    return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hw: Math.max(1e-6, (x1 - x0) / 2), hh: Math.max(1e-6, (y1 - y0) / 2) };
+  }
+  function scale2d(w, h, pad) {
+    if (!FIT) FIT = fitBounds();
+    return Math.min((w / 2 - pad) / FIT.hw, (h / 2 - pad) / FIT.hh);
+  }
+  var FIT3 = null;  // 3次元の地図で、点の広がり（真ん中からの距離の 99% 点）。箱の半分の幅にする
+  function fitRadius() {
+    var idx = VIEWS[S.view].idx, ks = coordKeys(3).map(function (k) { return F[k]; }), vals = [];
+    for (var i = 0; i < idx.length; i++) {
+      var p = P[idx[i]];
+      vals.push(Math.max(Math.abs(p[ks[0]] || 0), Math.abs(p[ks[1]] || 0), Math.abs(p[ks[2]] || 0)));
+    }
+    vals.sort(function (a, b) { return a - b; });
+    return Math.max(1e-6, vals.length ? vals[Math.min(vals.length - 1, Math.floor(0.99 * vals.length))] : 1);
+  }
+  function project(x, y, z) {
+    var cx = W / 2, cy = H / 2;
+    if (S.dim === 3) {
+      var cyaw = Math.cos(V.yaw), syaw = Math.sin(V.yaw), cp = Math.cos(V.pitch), sp = Math.sin(V.pitch);
+      var x1 = x * cyaw + z * syaw, z1 = -x * syaw + z * cyaw;
+      var y1 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+      if (!FIT3) FIT3 = fitRadius();
+      var s = Math.min(W, H) / 2 * 0.72 / FIT3 * V.zoom;   // 最初の向きで箱がちょうど枠に収まる大きさ
+      return [cx + x1 * s, cy - y1 * s, z2 / FIT3];
+    }
+    var k = scale2d(W, H, 26) * V.zoom;
+    return [cx + (x - FIT.cx) * k + V.panX, cy - (y - FIT.cy) * k + V.panY, 0];
+  }
+
+  // ---------------------------------------------------------------- 描く
+  function resize() {
+    var r = $("stage").getBoundingClientRect();
+    DPR = Math.min(2.5, window.devicePixelRatio || 1);
+    W = Math.max(200, r.width); H = Math.max(200, r.height);
+    canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+    draw();
+  }
+  var PAINT = null;
+  function draw() {
+    if (!META) return;
+    if (!PAINT) PAINT = painter();
+    var idx = VIEWS[S.view].idx, n = idx.length, keys = coordKeys();
+    var kx = F[keys[0]], ky = F[keys[1]], kz = keys.length > 2 ? F[keys[2]] : -1;
+    var sx = new Float32Array(n), sy = new Float32Array(n), sz = new Float32Array(n);
+    var i, p, q;
+    for (i = 0; i < n; i++) {
+      p = P[idx[i]];
+      q = project(p[kx] || 0, p[ky] || 0, kz >= 0 ? (p[kz] || 0) : 0);
+      sx[i] = q[0]; sy[i] = q[1]; sz[i] = q[2];
+    }
+    screen.x = sx; screen.y = sy; screen.idx = idx;
+    var order = new Array(n);
+    for (i = 0; i < n; i++) order[i] = i;
+    var on = new Uint8Array(n);
+    for (i = 0; i < n; i++) on[i] = passes(P[idx[i]]) ? 1 : 0;
+    var key = PAINT.key;
+    if (S.dim === 3) order.sort(function (a, b) { return (on[a] - on[b]) || (sz[a] - sz[b]); });
+    else order.sort(function (a, b) { return (on[a] - on[b]) || (key[a] - key[b]); });
+
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = C.surface;
+    ctx.fillRect(0, 0, W, H);
+    drawFrame();
+    var base = Math.max(2.3, Math.min(3.6, Math.min(W, H) / 190)) * (S.dim === 3 ? 1 : Math.sqrt(Math.max(0.6, V.zoom)));
+    ctx.lineWidth = 1;
+    for (var o = 0; o < n; o++) {
+      i = order[o];
+      var r = base * (PAINT.big[i] ? 1.5 : 1), alpha = 1;
+      if (S.dim === 3) { var dz = Math.max(-1, Math.min(1, sz[i])); r *= 1 + 0.22 * dz; alpha = 0.62 + 0.38 * (dz + 1) / 2; }
+      if (!on[i]) { alpha = 0.45; r = base * 0.8; }
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.arc(sx[i], sy[i], r, 0, 6.2832);
+      ctx.fillStyle = on[i] ? PAINT.fill[i] : C.mute;
+      ctx.fill();
+      if (on[i]) { ctx.strokeStyle = C.surface; ctx.stroke(); }
+    }
+    ctx.globalAlpha = 1;
+    drawAxisNames();
+    if (S.labels) drawClusterLabels(sx, sy);
+    drawMarks(sx, sy);
+  }
+  function drawFrame() {
+    ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.fillStyle = C["ink-2"]; ctx.font = "11px " + cssVar("--font");
+    var a, b;
+    if (S.dim === 3) {
+      var cube = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+      var edges = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+      if (!FIT3) FIT3 = fitRadius();
+      var R = FIT3;
+      var pts = cube.map(function (c) { return project(c[0] * R, c[1] * R, c[2] * R); });
+      ctx.beginPath();
+      edges.forEach(function (e) { ctx.moveTo(pts[e[0]][0], pts[e[0]][1]); ctx.lineTo(pts[e[1]][0], pts[e[1]][1]); });
+      ctx.stroke();
+      if (S.method === "pca") {
+        var names = ["主成分1", "主成分2", "主成分3"], ends = [[1.12, -1, -1], [-1, 1.12, -1], [-1, -1, 1.12]];
+        ends.forEach(function (e, k) { var q = project(e[0] * R, e[1] * R, e[2] * R); ctx.fillText(names[k], q[0] - 16, q[1] + 4); });
+      }
+    } else if (S.method === "pca") {
+      a = project(-2, 0, 0); b = project(2, 0, 0);
+      ctx.beginPath(); ctx.moveTo(0, a[1]); ctx.lineTo(W, b[1]);
+      a = project(0, -2, 0);
+      ctx.moveTo(a[0], 0); ctx.lineTo(a[0], H); ctx.stroke();
+    }
+  }
+  // 2次元の主成分の軸の名前。点の上に、下地の色の板を敷いて書く（点と重なっても読めるように）
+  function drawAxisNames() {
+    if (S.dim === 3 || S.method !== "pca") return;
+    var pv = modeMeta().pca_var, o = project(0, 0, 0);
+    ctx.font = "11px " + cssVar("--font"); ctx.textBaseline = "alphabetic";
+    function plate(t, x, y, align) {
+      var w = ctx.measureText(t).width, x0 = align === "right" ? x - w : x;
+      ctx.globalAlpha = 0.86; ctx.fillStyle = C.surface; ctx.fillRect(x0 - 4, y - 11, w + 8, 15); ctx.globalAlpha = 1;
+      ctx.fillStyle = C["ink-2"]; ctx.textAlign = align; ctx.fillText(t, x, y);
+    }
+    plate("主成分1（ばらつきの " + (pv[0] * 100).toFixed(0) + "%）→", W - 8, Math.min(H - 8, Math.max(14, o[1] - 6)), "right");
+    plate("↑ 主成分2（" + (pv[1] * 100).toFixed(0) + "%）", Math.min(W - 120, Math.max(8, o[0] + 6)), 14, "left");
+    ctx.textAlign = "left";
+  }
+  function clusterCenters(sx, sy) {
+    var k = META.k, xs = [], ys = [], out = [], c, i, idx = VIEWS[S.view].idx, col = clKey();
+    for (c = 0; c < k; c++) { xs.push([]); ys.push([]); }
+    for (i = 0; i < idx.length; i++) { c = P[idx[i]][col]; xs[c].push(sx[i]); ys[c].push(sy[i]); }
+    function med(a) { a.sort(function (p, q) { return p - q; }); return a.length ? a[Math.floor(a.length / 2)] : null; }
+    for (c = 0; c < k; c++) out.push([med(xs[c]), med(ys[c]), xs[c].length]);
+    return out;
+  }
+  // 札どうしが重なっていたら、重なりの小さい向きに半分ずつ離す（何回か繰り返す）
+  function spread(boxes) {
+    for (var it = 0; it < 40; it++) {
+      var moved = false;
+      for (var i = 0; i < boxes.length; i++) {
+        for (var j = i + 1; j < boxes.length; j++) {
+          var a = boxes[i], b = boxes[j];
+          if (a.x === null || b.x === null) continue;
+          var dx = b.x - a.x, dy = b.y - a.y;
+          var ox = (a.w + b.w) / 2 + 4 - Math.abs(dx), oy = (a.h + b.h) / 2 + 4 - Math.abs(dy);
+          if (ox <= 0 || oy <= 0) continue;
+          moved = true;
+          if (oy < ox) { var sy = (dy < 0 ? -1 : 1) * oy / 2; a.y -= sy; b.y += sy; }
+          else { var sx = (dx < 0 ? -1 : 1) * ox / 2; a.x -= sx; b.x += sx; }
+        }
+      }
+      if (!moved) break;
+    }
+    return boxes;
+  }
+  function drawClusterLabels(sx, sy) {
+    var cs = clusterCenters(sx, sy);
+    ctx.font = "700 12px " + cssVar("--font"); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    var boxes = spread(cs.map(function (c, i) { return { x: c[0], y: c[1], w: ctx.measureText(cname(i)).width + 12, h: 20 }; }));
+    boxes.forEach(function (b, i) {
+      if (b.x === null) return;
+      var t = cname(i), x = b.x - b.w / 2, y = b.y - b.h / 2, on = S.cluster === i;
+      ctx.globalAlpha = S.cluster >= 0 && !on ? 0.45 : 0.94;
+      ctx.fillStyle = on ? C.ink : C.surface;
+      roundRect(x, y, b.w, b.h, 6); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = on ? C.ink : C.axis; ctx.lineWidth = 1; roundRect(x, y, b.w, b.h, 6); ctx.stroke();
+      ctx.fillStyle = on ? C.surface : C.ink; ctx.fillText(t, b.x, b.y + 0.5);
+    });
+    ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  }
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath(); ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r); ctx.lineTo(x + w, y + h - r);
+    ctx.arcTo(x + w, y + h, x + w - r, y + h, r); ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r); ctx.lineTo(x, y + r);
+    ctx.arcTo(x, y, x + r, y, r); ctx.closePath();
+  }
+  function localOf(pointIndex) { return pointIndex < 0 ? -1 : VIEWS[S.view].idx.indexOf(pointIndex); }
+  function drawMarks(sx, sy) {
+    var marks = [];
+    if (S.hover >= 0) marks.push([S.hover, false]);
+    var s = localOf(S.sel);
+    if (s >= 0) marks.push([s, true]);
+    marks.forEach(function (m) {
+      var i = m[0];
+      ctx.beginPath(); ctx.arc(sx[i], sy[i], m[1] ? 8 : 6.5, 0, 6.2832);
+      ctx.lineWidth = 4; ctx.strokeStyle = C.surface; ctx.stroke();
+      ctx.lineWidth = 2; ctx.strokeStyle = C.ink; ctx.stroke();
+      if (m[1]) {
+        var p = P[VIEWS[S.view].idx[i]], t = p[F.name] || p[F.code];
+        ctx.font = "700 12px " + cssVar("--font");
+        var w = ctx.measureText(t).width, x = Math.min(W - w - 8, Math.max(4, sx[i] + 12)), y = Math.max(16, sy[i] - 10);
+        ctx.fillStyle = C.surface; ctx.globalAlpha = 0.9; ctx.fillRect(x - 3, y - 12, w + 6, 16); ctx.globalAlpha = 1;
+        ctx.fillStyle = C.ink; ctx.fillText(t, x, y);
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- 操作
+  function seg(id, items, get, set) {
+    var box = $(id), had = box.contains(document.activeElement);   // 作り直しても、キーボードの位置を見失わないようにする
+    clear(box);
+    items.forEach(function (it) {
+      var b = el("button", null, it.label), on = get() === it.value;
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(on));
+      b.addEventListener("click", function () { set(it.value); });
+      box.appendChild(b);
+      if (had && on) b.focus();
+    });
+  }
+  function buildControls() {
+    seg("c-view", META.views.map(function (v, i) {
+      return { value: i, label: v.offset === 0 ? "最新 " + v.date.slice(5).replace("-", "/") : v.offset + "営業日前 " + v.date.slice(5).replace("-", "/") };
+    }), function () { return S.view; }, function (x) { setView(x); });
+    seg("c-mode", META.modes.map(function (m) { return { value: m.key, label: m.label }; }),
+        function () { return S.mode; }, function (x) { S.mode = x; S.cluster = -1; refresh(); });
+    var methods = [{ value: "ts", label: "t-SNE（近さ重視）" }, { value: "pca", label: "主成分（軸に意味）" }];
+    if (!META.has_tsne) methods = methods.slice(1);
+    seg("c-method", methods, function () { return S.method; }, function (x) { S.method = x; resetView(); refresh(); });
+    seg("c-dim", [{ value: 2, label: "2次元" }, { value: 3, label: "3次元" }],
+        function () { return S.dim; }, function (x) { S.dim = x; resetView(); refresh(); });
+    buildColorSelect();
+    var sec = $("c-sector");
+    clear(sec);
+    var o0 = el("option", null, "すべての業種"); o0.value = "-1"; sec.appendChild(o0);
+    META.s17.forEach(function (name, i) { var o = el("option", null, name); o.value = String(i); sec.appendChild(o); });
+  }
+  function buildColorSelect() {
+    var sel = $("c-color"), opts = colorOptions(), groups = {}, order = [];
+    clear(sel);
+    if (!opts.some(function (o) { return o.key === S.color; })) S.color = "nh";
+    opts.forEach(function (o) {
+      if (!groups[o.group]) { groups[o.group] = el("optgroup"); groups[o.group].label = o.group; order.push(o.group); }
+      var e = el("option", null, o.label); e.value = o.key; if (o.key === S.color) e.selected = true;
+      groups[o.group].appendChild(e);
+    });
+    order.forEach(function (g) { sel.appendChild(groups[g]); });
+    $("c-rel").disabled = !isReturn();
+  }
+  function setView(x) {
+    var code = S.sel >= 0 ? P[S.sel][F.code] : null;
+    S.view = x; S.hover = -1; S.sel = -1;
+    if (code !== null) {
+      var idx = VIEWS[x].idx;
+      for (var i = 0; i < idx.length; i++) if (P[idx[i]][F.code] === code) { S.sel = idx[i]; break; }
+    }
+    refresh();
+  }
+  function resetView() { V.zoom = 1; V.panX = 0; V.panY = 0; V.yaw = -0.55; V.pitch = 0.32; }
+  function refresh() {
+    PAINT = null;
+    FIT = null;
+    FIT3 = null;
+    buildControls();
+    $("c-labels").checked = S.labels;
+    $("c-rel").checked = S.rel;
+    $("c-sector").value = String(S.sector);
+    draw();
+    renderTitle(); renderLegend(); renderSummary(); renderClusters(); renderLong(); renderStocks(); renderDetail(); renderNotes();
+  }
+  function bindEvents() {
+    $("c-color").addEventListener("change", function (e) { S.color = e.target.value; S.sortKey = null; refresh(); });
+    $("c-rel").addEventListener("change", function (e) { S.rel = e.target.checked; refresh(); });
+    $("c-sector").addEventListener("change", function (e) { S.sector = parseInt(e.target.value, 10); S.rows = 60; refresh(); });
+    $("c-labels").addEventListener("change", function (e) { S.labels = e.target.checked; draw(); });
+    $("b-zin").addEventListener("click", function () { V.zoom = Math.min(8, V.zoom * 1.3); draw(); });
+    $("b-zout").addEventListener("click", function () { V.zoom = Math.max(0.5, V.zoom / 1.3); draw(); });
+    $("b-reset").addEventListener("click", function () { resetView(); S.cluster = -1; S.sector = -1; refresh(); });
+    $("b-more").addEventListener("click", function () { S.rows += 200; renderStocks(); });
+    window.addEventListener("resize", resize);
+    if (window.ResizeObserver) new ResizeObserver(resize).observe($("stage"));
+    var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    function retheme() { readColors(); PAINT = null; draw(); renderLegend(); renderClusters(); renderLong(); }
+    if (mq && mq.addEventListener) mq.addEventListener("change", retheme);
+    new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+    var drag = null;
+    canvas.addEventListener("pointerdown", function (e) {
+      drag = { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* 取れなくても動く */ }
+    });
+    canvas.addEventListener("pointermove", function (e) {
+      if (drag) {
+        var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+        drag.moved = true; canvas.classList.add("drag");
+        drag.x = e.clientX; drag.y = e.clientY;
+        if (S.dim === 3) { V.yaw += dx * 0.008; V.pitch = Math.max(-1.45, Math.min(1.45, V.pitch + dy * 0.008)); }
+        else { V.panX += dx; V.panY += dy; }
+        hideTip(); S.hover = -1; draw();
+        return;
+      }
+      hoverAt(e);
+    });
+    function up(e) {
+      if (!drag) return;
+      var was = drag; drag = null; canvas.classList.remove("drag");
+      if (!was.moved) { var i = nearest(e); select(i >= 0 ? VIEWS[S.view].idx[i] : -1); }
+    }
+    canvas.addEventListener("pointerup", up);
+    canvas.addEventListener("pointercancel", function () { drag = null; canvas.classList.remove("drag"); });
+    canvas.addEventListener("pointerleave", function () { if (!drag) { S.hover = -1; hideTip(); draw(); } });
+    canvas.addEventListener("wheel", function (e) {
+      if (!(e.ctrlKey || e.metaKey)) return;   // ふつうのスクロールはページに任せる。Ctrl（⌘）＋ホイールかピンチで拡大
+      e.preventDefault();
+      V.zoom = Math.max(0.5, Math.min(8, V.zoom * Math.exp(-e.deltaY * 0.01)));
+      draw();
+    }, { passive: false });
+    canvas.addEventListener("dblclick", function () { resetView(); draw(); });
+
+    var search = $("c-search");
+    search.addEventListener("input", function () { showHits(search.value); });
+    search.addEventListener("focus", function () { showHits(search.value); });
+    search.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { var b = $("hits").querySelector("button"); if (b) b.click(); }
+      if (e.key === "Escape") { $("hits").hidden = true; }
+    });
+    document.addEventListener("click", function (e) { if (!$("searchbox").contains(e.target)) $("hits").hidden = true; });
+  }
+  function nearest(e) {
+    if (!screen.x) return -1;
+    var r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, best = -1, bd = 14 * 14, idx = screen.idx;
+    for (var i = 0; i < idx.length; i++) {
+      var dx = screen.x[i] - x, dy = screen.y[i] - y, d = dx * dx + dy * dy;
+      if (d < bd && passes(P[idx[i]])) { bd = d; best = i; }
+    }
+    return best;
+  }
+  function hoverAt(e) {
+    var i = nearest(e);
+    if (i !== S.hover) { S.hover = i; draw(); }
+    if (i < 0) { hideTip(); return; }
+    var p = P[VIEWS[S.view].idx[i]], tip = $("tip");
+    clear(tip);
+    tip.appendChild(el("div", "t1", (p[F.name] || "") + "（" + p[F.code].slice(0, 4) + "）"));
+    tip.appendChild(el("div", "t2", (META.s17[p[F.s17]] || "業種不明") + "・" + cname(p[clKey()])));
+    var vt = valueText(p);
+    if (vt) tipRow(tip, vt[0], vt[1]);
+    if (S.color !== "nh") tipRow(tip, "新高値", nhText(p));
+    tip.hidden = false;
+    var r = canvas.getBoundingClientRect(), x = e.clientX - r.left + 14, y = e.clientY - r.top + 14;
+    var tw = tip.offsetWidth, th = tip.offsetHeight;
+    if (x + tw > W - 4) x = Math.max(4, e.clientX - r.left - tw - 14);
+    if (y + th > H - 4) y = Math.max(4, e.clientY - r.top - th - 14);
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  }
+  function tipRow(tip, a, b) { var row = el("div", "row"); row.appendChild(el("span", "t2", a)); row.appendChild(el("span", null, b)); tip.appendChild(row); }
+  function hideTip() { $("tip").hidden = true; }
+  function select(pointIndex) { S.sel = pointIndex; draw(); renderDetail(); markStockRow(); }
+  function showHits(q) {
+    var box = $("hits");
+    clear(box);
+    q = (q || "").trim().toLowerCase();
+    if (!q) { box.hidden = true; return; }
+    var idx = VIEWS[S.view].idx, found = [];
+    for (var i = 0; i < idx.length && found.length < 8; i++) {
+      var p = P[idx[i]];
+      if (p[F.code].toLowerCase().indexOf(q) === 0 || (p[F.name] || "").toLowerCase().indexOf(q) >= 0) found.push(idx[i]);
+    }
+    if (!found.length) { box.appendChild(el("div", "sub", "この時点の地図に当てはまる銘柄がありません")).style.padding = "8px 10px"; box.hidden = false; return; }
+    found.forEach(function (pi) {
+      var p = P[pi], b = el("button");
+      b.type = "button";
+      b.appendChild(el("span", "code", p[F.code].slice(0, 4)));
+      b.appendChild(el("span", null, p[F.name] || ""));
+      b.addEventListener("click", function () { box.hidden = true; $("c-search").value = p[F.name] || p[F.code]; S.cluster = -1; S.sector = -1; select(pi); refresh(); });
+      box.appendChild(b);
+    });
+    box.hidden = false;
+  }
+
+  // ---------------------------------------------------------------- 文字の部分
+  function renderTitle() {
+    var v = viewMeta();
+    $("maptitle").textContent = v.date + " の地図（" + v.n.toLocaleString("ja-JP") + "銘柄）— 色: " + colorLabel();
+    var box = $("mapnote"), pv = modeMeta().pca_var;
+    clear(box);
+    var note = S.method === "ts"
+      ? "t-SNE は「近い点どうしは似ている」だけを保つ図法です。軸の向きや、離れた点どうしの距離に意味はありません。"
+      : "主成分は、ばらつきがいちばん大きい向きを軸にした図法です。2軸で全体のばらつきの " +
+        ((pv[0] + pv[1]) * 100).toFixed(0) + "% を表します（3軸で " + ((pv[0] + pv[1] + pv[2]) * 100).toFixed(0) + "%）。";
+    note += S.dim === 3 ? " ドラッグで回せます。" : " ドラッグで動かせます。";
+    note += " 拡大は「＋」「−」のボタン（パソコンでは Ctrl か ⌘ を押しながらホイールでも）。";
+    box.appendChild(el("p", null, note));
+    if (S.method === "pca") {
+      var heads = S.dim === 3 ? ["主成分1 が大きいほど", "主成分2 が大きいほど", "主成分3 が大きいほど"] : ["右へ行くほど", "上へ行くほど"];
+      heads.forEach(function (head, i) { var t = axisText(i); if (t) box.appendChild(el("p", null, head + ": " + t + "。")); });
+    }
+    $("lead").textContent = "テクニカル指標と直近の決算の数字が似ている銘柄ほど、近くに置いた地図です。点は銘柄、番号はクラスタ（似た銘柄のまとまり）です。" +
+      "データは " + META.asof + " まで。";
+  }
+  function renderLegend() {
+    var box = $("legend-body"), info = (PAINT || (PAINT = painter())).info;
+    clear(box);
+    box.appendChild(el("div", "sub", info.title));
+    if (info.kind === "nh") {
+      NH_LABEL.forEach(function (name, k) {
+        var row = el("div", "lg-row"), sw = el("span", "sw");
+        sw.style.background = info.colors[k];
+        row.appendChild(sw); row.appendChild(el("span", null, name)); row.appendChild(el("span", "n", info.counts[k].toLocaleString("ja-JP")));
+        box.appendChild(row);
+      });
+      box.appendChild(el("p", "sub", "新高値 = 日中の高値が、それまでの78週（" + META.rule.high_window + "営業日）の高値を超えた日。"));
+    } else if (info.kind === "div") {
+      var stops = [];
+      for (var t = -1; t <= 1.001; t += 0.125) stops.push(divColor(t));
+      var ramp = el("div", "ramp"); ramp.style.background = "linear-gradient(to right," + stops.join(",") + ")";
+      box.appendChild(ramp);
+      var ticks = el("div", "ramp-ticks"), c = info.center;
+      ticks.appendChild(el("span", null, pct(c - info.clip, 0) + " 以下"));
+      ticks.appendChild(el("span", null, info.rel ? "中央値 " + pct(c, 1) : "0%"));
+      ticks.appendChild(el("span", null, pct(c + info.clip, 0) + " 以上"));
+      box.appendChild(ticks);
+      box.appendChild(el("p", "sub", "赤 = 上昇、青 = 下落。灰色の点は値がありません。"));
+    } else if (info.kind === "seq") {
+      var st = [];
+      for (var u = 0; u <= 1.001; u += 0.125) st.push(seqColor(u));
+      var rp = el("div", "ramp"); rp.style.background = "linear-gradient(to right," + st.join(",") + ")";
+      box.appendChild(rp);
+      var tk = el("div", "ramp-ticks");
+      tk.appendChild(el("span", null, "低い")); tk.appendChild(el("span", null, "真ん中")); tk.appendChild(el("span", null, "高い"));
+      box.appendChild(tk);
+      box.appendChild(el("p", "sub", "同じ時点の銘柄の中での順位で塗っています。数字そのものは点に触れるか、下の表で読めます。"));
+    } else {
+      box.appendChild(el("p", "sub", "色は付けていません。番号がクラスタの場所です。"));
+    }
+    if (S.cluster >= 0 || S.sector >= 0) {
+      var f = [];
+      if (S.cluster >= 0) f.push(cname(S.cluster));
+      if (S.sector >= 0) f.push(META.s17[S.sector]);
+      box.appendChild(el("p", "sub", "絞り込み中: " + f.join("・") + "（ほかの点は薄く表示）"));
+    }
+  }
+  function statsNow() { return modeMeta().stats[viewMeta().date]; }
+  function renderSummary() {
+    var box = $("summary"), st = statsNow(), v = viewMeta(), all = v.all;
+    clear(box);
+    function line(parts) {
+      var p = el("p");
+      parts.forEach(function (x) { if (typeof x === "string") p.appendChild(document.createTextNode(x)); else p.appendChild(el("b", null, x[0])); });
+      box.appendChild(p);
+    }
+    var best = st.slice().sort(function (a, b) { return (b.nh20_lift || 0) - (a.nh20_lift || 0); })[0];
+    line([v.date + "（" + (v.offset === 0 ? "最新" : v.offset + "営業日前") + "）・" + modeMeta0().label + "の地図。",
+          "直近20営業日に78週の新高値を付けた銘柄は全体の ", [share(all.nh20)], "。いちばん集まっているのは ",
+          [cname(best.cluster)], "（" + share(best.nh20) + "、全体の " + (best.nh20_lift || 0).toFixed(1) + " 倍）。"]);
+    if (v.fwd.length) {
+      var h = v.fwd[v.fwd.length - 1];
+      if (S.color.slice(0, 2) === "fw" && v.fwd.indexOf(parseInt(S.color.slice(2), 10)) >= 0) h = parseInt(S.color.slice(2), 10);
+      var key = "fwd" + h;
+      var ok = st.filter(function (r) { return r[key] !== null && r[key] !== undefined; });
+      if (ok.length) {
+        var hi = ok.slice().sort(function (a, b) { return b[key] - a[key]; })[0], lo = ok.slice().sort(function (a, b) { return a[key] - b[key]; })[0];
+        line(["この時点から " + h + " 営業日のリターン（中央値）は、全体 ", [pct(all[key])], "。高かったのは ", [cname(hi.cluster)],
+              "（" + pct(hi[key]) + "）、低かったのは ", [cname(lo.cluster)], "（" + pct(lo[key]) + "）。"]);
+      }
+    } else {
+      var t60 = st.slice().sort(function (a, b) { return (b.trail60 || -1e9) - (a.trail60 || -1e9); });
+      line(["過去60営業日のリターン（中央値）は、全体 ", [pct(all.trail60)], "。高いのは ", [cname(t60[0].cluster)], "（" + pct(t60[0].trail60) + "）、低いのは ",
+            [cname(t60[t60.length - 1].cluster)], "（" + pct(t60[t60.length - 1].trail60) + "）。最新の時点なので「その後」はまだありません。時点を過去に切り替えると見られます。"]);
+    }
+    longLine(line);
+  }
+  // 主成分の軸の意味（係数の大きい列）。「A・B が高い、C が低い」
+  function axisText(i) {
+    var ax = (modeMeta().axes || [])[i], parts = [];
+    if (!ax) return "";
+    if (ax.pos.length) parts.push(ax.pos.map(featShort).join("・") + " が高い");
+    if (ax.neg.length) parts.push(ax.neg.map(featShort).join("・") + " が低い");
+    return parts.join("、");
+  }
+  // 過去の全時点をまとめた1行（その後のリターンの差が大きいクラスタ・新高値がいちばん集まるクラスタ）
+  function longLine(line) {
+    var sbs = modeMeta().stability || [], h = S.horizon, k = "fwd" + h;
+    var ok = sbs.filter(function (r) { return r[k + "_mean"] !== null && r[k + "_mean"] !== undefined; });
+    if (!ok.length) return;
+    var hi = ok.slice().sort(function (a, b) { return b[k + "_mean"] - a[k + "_mean"]; })[0];
+    var lo = ok.slice().sort(function (a, b) { return a[k + "_mean"] - b[k + "_mean"]; })[0];
+    var nh = sbs.slice().sort(function (a, b) { return (b.lift_mean || 0) - (a.lift_mean || 0); })[0];
+    line(["過去の " + hi[k + "_n"] + " 時点をならすと、その後 " + h + " 営業日のリターン（中央値）が全体をいちばん上回ったのは ", [cname(hi.cluster)],
+          "（" + pt(hi[k + "_mean"], 2) + "、上回った時点 " + pctOf(hi[k + "_pos"]) + "）、いちばん下回ったのは ", [cname(lo.cluster)],
+          "（" + pt(lo[k + "_mean"], 2) + "、" + pctOf(lo[k + "_pos"]) + "）。新高値がいちばん集まるのは ", [cname(nh.cluster)],
+          "（平均で全体の " + (nh.lift_mean || 0).toFixed(1) + " 倍）。"]);
+  }
+  function modeMeta0() { for (var i = 0; i < META.modes.length; i++) if (META.modes[i].key === S.mode) return META.modes[i]; return META.modes[0]; }
+  function featShort(key) { var f = featMeta(key); return f ? (f.short || f.label) : key; }
+
+  function lift(v) { return v === null || v === undefined || !isFinite(v) ? "—" : v.toFixed(2) + "倍"; }
+  function renderClusters() {
+    var tb = $("cl-table"), st = statsNow(), v = viewMeta(), mm = modeMeta(), all = v.all;
+    clear(tb);
+    $("cl-title").textContent = "クラスタの集計（" + v.date + "・" + modeMeta0().label + "）";
+    $("cl-note").textContent = "行を選ぶと、そのクラスタだけを濃く表示します。リターンはクラスタの中の中央値。";
+    var thead = el("thead"), g = el("tr"), h = el("tr");
+    function group(label, span, cls) { var th = el("th", "grp " + (cls || ""), label); th.colSpan = span; g.appendChild(th); }
+    group("クラスタ", 3, "l");
+    group("新高値（直近20営業日）", 3, "sep");
+    group("過去のリターン（中央値）", 3, "sep");
+    if (v.fwd.length) group("その後のリターン（中央値。かっこは全体との差）", v.fwd.length, "sep");
+    var cols = [["場所", "l"], ["番号", "l"], ["特徴（全体と比べて順位が高い列・低い列）", "l"], ["銘柄数", "sep"], ["割合", ""], ["全体比", ""],
+                ["20日", "sep"], ["60日", ""], ["120日", ""]];
+    v.fwd.forEach(function (x, i) { cols.push([x + "日", i ? "" : "sep"]); });
+    cols.forEach(function (c) { h.appendChild(el("th", c[1], c[0])); });
+    thead.appendChild(g); thead.appendChild(h); tb.appendChild(thead);
+    var body = el("tbody");
+    st.forEach(function (r) {
+      var c = r.cluster, cm = mm.clusters[c], tr = el("tr");
+      if (S.cluster === c) tr.className = "on";
+      tr.tabIndex = 0;
+      tr.setAttribute("aria-label", cname(c) + " を" + (S.cluster === c ? "解除" : "選ぶ"));
+      var td0 = el("td", "l"), mini = el("canvas", "mini"); mini.width = 112; mini.height = 112; td0.appendChild(mini); tr.appendChild(td0);
+      var td1 = el("td", "l"); td1.appendChild(el("span", "cid", cname(c))); tr.appendChild(td1);
+      var td2 = el("td", "l desc");
+      td2.appendChild(el("span", "hi", cm.high.length ? cm.high.map(featShort).join("、") : "とくに無し"));
+      td2.appendChild(el("span", "lo", cm.low.length ? cm.low.map(featShort).join("、") : "とくに無し"));
+      tr.appendChild(td2);
+      tr.appendChild(el("td", "sep", r.n.toLocaleString("ja-JP")));
+      tr.appendChild(el("td", null, share(r.nh20)));
+      var tdl = el("td", null, lift(r.nh20_lift));
+      tdl.appendChild(liftBar(r.nh20_lift));
+      tr.appendChild(tdl);
+      tr.appendChild(el("td", "sep", pct(r.trail20))); tr.appendChild(el("td", null, pct(r.trail60))); tr.appendChild(el("td", null, pct(r.trail120)));
+      v.fwd.forEach(function (x, i) { tr.appendChild(el("td", i ? null : "sep", pct(r["fwd" + x]) + "（" + pt(r["fwd" + x + "_ex"]) + "）")); });
+      function toggle() { S.cluster = S.cluster === c ? -1 : c; S.rows = 60; refresh(); }
+      tr.addEventListener("click", toggle);
+      tr.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+      body.appendChild(tr);
+      drawMini(mini, c);
+    });
+    var tot = el("tr", "total");
+    tot.appendChild(el("td", "l", "")); tot.appendChild(el("td", "l", "全体")); tot.appendChild(el("td", "l", ""));
+    tot.appendChild(el("td", "sep", all.n.toLocaleString("ja-JP"))); tot.appendChild(el("td", null, share(all.nh20))); tot.appendChild(el("td", null, "1.00倍"));
+    tot.appendChild(el("td", "sep", pct(all.trail20))); tot.appendChild(el("td", null, pct(all.trail60))); tot.appendChild(el("td", null, pct(all.trail120)));
+    v.fwd.forEach(function (x, i) { tot.appendChild(el("td", i ? null : "sep", pct(all["fwd" + x]))); });
+    body.appendChild(tot);
+    tb.appendChild(body);
+  }
+  function liftBar(v) {   // 全体比の棒。縦線が 1 倍、右端が 3 倍
+    var bar = el("span", "liftbar"), fill = el("i");
+    fill.style.width = Math.min(100, (v || 0) / 3 * 100) + "%";
+    bar.appendChild(fill);
+    return bar;
+  }
+  function signed(v, digits) { return v === null || v === undefined || !isFinite(v) ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(digits); }
+  function pctOf(v) { return v === null || v === undefined || !isFinite(v) ? "—" : Math.round(v * 100) + "%"; }
+  // 過去の全時点をまとめた表: その後のリターンの差が、時点をまたいで続いているか
+  function renderLong() {
+    var tb = $("lt-table"), mm = modeMeta(), h = S.horizon, sbs = mm.stability || [], k = "fwd" + h;
+    clear(tb);
+    seg("c-hz", META.fwd.map(function (x) { return { value: x, label: x + "営業日" }; }),
+        function () { return S.horizon; }, function (x) { S.horizon = x; renderLong(); renderSummary(); });
+    var n = sbs.length ? (sbs[0][k + "_n"] || 0) : 0, dates = META.dates;
+    $("lt-title").textContent = "その後のリターンは続いているか（" + modeMeta0().label + "）";
+    if (!n) { $("lt-note").textContent = "過去の時点が無いので、まだ集計できません。"; return; }
+    var hasT = sbs[0][k + "_t"] !== undefined;
+    $("lt-note").textContent = "20営業日おきの過去 " + n + " 時点（" + dates[dates.length - 1] + " 〜）で、その時点から " + h + " 営業日のリターンをクラスタごとに数え、時点の平均を取りました。" +
+      "中央値の差は「ふつうの銘柄」どうしの差、平均の差は「全部を同じ金額ずつ買ったとき」の差です。" +
+      "上位1割・下位1割は、その日の全銘柄の中でリターンが上位・下位 " + Math.round(META.rule.tail_share * 100) + "% に入った銘柄の割合（全体では " + Math.round(META.rule.tail_share * 100) + "%。縦線）。" +
+      (hasT ? "t値は差の平均がゼロからどれだけ離れているかの目安（おおよそ ±2 を超えると偶然とは言いにくい）。" : "期間が重なるので t値は出していません。");
+    var thead = el("thead"), g = el("tr"), hr = el("tr");
+    function group(label, span, cls) { var th = el("th", "grp " + (cls || ""), label); th.colSpan = span; g.appendChild(th); }
+    group("クラスタ", 2, "l");
+    group("全時点の平均", 2, "sep");
+    group("中央値の差（クラスタ − 全体）", hasT ? 3 : 2, "sep");
+    group("平均の差", hasT ? 2 : 1, "sep");
+    group("大きく動いた銘柄の割合", 2, "sep");
+    var cols = [["番号", "l"], ["特徴（全体と比べて順位が高い列・低い列）", "l"], ["銘柄の割合", "sep"], ["新高値の全体比", ""],
+                ["差", "sep"], ["上回った時点", ""]];
+    if (hasT) cols.push(["t値", ""]);
+    cols.push(["差", "sep"]);
+    if (hasT) cols.push(["t値", ""]);
+    cols.push(["上位1割", "sep"]); cols.push(["下位1割", ""]);
+    cols.forEach(function (c) { hr.appendChild(el("th", c[1], c[0])); });
+    thead.appendChild(g); thead.appendChild(hr); tb.appendChild(thead);
+    var top = 0.5;
+    sbs.forEach(function (sb) { [sb[k + "_mean"], sb[k + "_avg"]].forEach(function (x) { if (x !== null && x !== undefined) top = Math.max(top, Math.abs(x)); }); });
+    function diffCell(v, cls) {
+      var td = el("td", cls, pt(v, 2)), bar = el("span", "dbar");
+      if (v !== null && v !== undefined && isFinite(v) && v !== 0) {
+        var f = el("i", v < 0 ? "neg" : "pos"), w = Math.min(50, Math.abs(v) / top * 50);
+        f.style.width = w + "%";
+        if (v < 0) f.style.right = "50%"; else f.style.left = "50%";
+        bar.appendChild(f);
+      }
+      td.appendChild(bar);
+      return td;
+    }
+    function tailCell(v, cls, kind) {
+      var td = el("td", cls, v === null || v === undefined ? "—" : (v * 100).toFixed(1) + "%"), bar = el("span", "sharebar"), f = el("i", kind);
+      f.style.width = Math.min(100, (v || 0) / (2 * META.rule.tail_share) * 100) + "%";
+      bar.appendChild(f); td.appendChild(bar);
+      return td;
+    }
+    var body = el("tbody");
+    sbs.forEach(function (sb) {
+      var c = sb.cluster, cm = mm.clusters[c], tr = el("tr");
+      if (S.cluster === c) tr.className = "on";
+      tr.tabIndex = 0;
+      tr.setAttribute("aria-label", cname(c) + " を" + (S.cluster === c ? "解除" : "選ぶ"));
+      var td1 = el("td", "l"); td1.appendChild(el("span", "cid", cname(c))); tr.appendChild(td1);
+      var td2 = el("td", "l desc");
+      td2.appendChild(el("span", "hi", cm.high.length ? cm.high.map(featShort).join("、") : "とくに無し"));
+      td2.appendChild(el("span", "lo", cm.low.length ? cm.low.map(featShort).join("、") : "とくに無し"));
+      tr.appendChild(td2);
+      tr.appendChild(el("td", "sep", share(sb.share_mean)));
+      var tdl = el("td", null, lift(sb.lift_mean)); tdl.appendChild(liftBar(sb.lift_mean)); tr.appendChild(tdl);
+      tr.appendChild(diffCell(sb[k + "_mean"], "sep"));
+      tr.appendChild(el("td", null, pctOf(sb[k + "_pos"])));
+      if (hasT) tr.appendChild(el("td", null, signed(sb[k + "_t"], 1)));
+      tr.appendChild(diffCell(sb[k + "_avg"], "sep"));
+      if (hasT) tr.appendChild(el("td", null, signed(sb[k + "_avg_t"], 1)));
+      tr.appendChild(tailCell(sb[k + "_top"], "sep", "pos"));
+      tr.appendChild(tailCell(sb[k + "_bot"], null, "neg"));
+      function toggle() { S.cluster = S.cluster === c ? -1 : c; S.rows = 60; refresh(); }
+      tr.addEventListener("click", toggle);
+      tr.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+      body.appendChild(tr);
+    });
+    tb.appendChild(body);
+  }
+  function drawMini(cv, c) {
+    var g = cv.getContext("2d"), idx = VIEWS[S.view].idx, keys = coordKeys(2), kx = F[keys[0]], ky = F[keys[1]], col = clKey(), w = cv.width, h = cv.height;
+    g.clearRect(0, 0, w, h);
+    var i, p, pass, k = scale2d(w, h, 8);
+    for (pass = 0; pass < 2; pass++) {
+      g.fillStyle = pass ? C.s1 : C.mute;
+      g.globalAlpha = pass ? 0.95 : 0.55;
+      for (i = 0; i < idx.length; i++) {
+        p = P[idx[i]];
+        if ((p[col] === c) !== (pass === 1)) continue;
+        g.fillRect(w / 2 + ((p[kx] || 0) - FIT.cx) * k - 1.5, h / 2 - ((p[ky] || 0) - FIT.cy) * k - 1.5, pass ? 3.4 : 2.4, pass ? 3.4 : 2.4);
+      }
+    }
+    g.globalAlpha = 1;
+  }
+
+  function stockCols() {
+    var v = viewMeta(), cols = [
+      { key: "code", label: "コード", cls: "l", get: function (p) { return p[F.code].slice(0, 4); }, sort: function (p) { return p[F.code]; } },
+      { key: "name", label: "銘柄", cls: "l", get: function (p) { return p[F.name] || ""; }, sort: function (p) { return p[F.name] || ""; } },
+      { key: "s17", label: "業種", cls: "l", get: function (p) { return META.s17[p[F.s17]] || "—"; }, sort: function (p) { return META.s17[p[F.s17]] || ""; } },
+      { key: "cl", label: "クラスタ", cls: "", get: function (p) { return cname(p[clKey()]); }, sort: function (p) { return p[clKey()]; } },
+      { key: "nh", label: "新高値", cls: "", get: nhText, sort: function (p) { return p[F.nhd] === null ? -1e9 : -p[F.nhd]; } }];
+    META.trail.forEach(function (h) { cols.push({ key: "tr" + h, label: "過去" + h + "日", cls: "", get: function (p) { return pct(p[F["tr" + h]]); }, sort: function (p) { return p[F["tr" + h]]; } }); });
+    v.fwd.forEach(function (h) { cols.push({ key: "fw" + h, label: "その後" + h + "日", cls: "", get: function (p) { return pct(p[F["fw" + h]]); }, sort: function (p) { return p[F["fw" + h]]; } }); });
+    if (S.color.slice(0, 2) === "f_") {
+      var f = featMeta(S.color.slice(2));
+      cols.push({ key: S.color, label: f.label, cls: "", get: function (p) { return fmt(p[F[S.color]], f.digits, f.unit); }, sort: function (p) { return p[F[S.color]]; } });
+    }
+    cols.push({ key: "mcap", label: "時価総額（億円）", cls: "", get: function (p) { return fmt(p[F.mcap], 0); }, sort: function (p) { return p[F.mcap]; } });
+    return cols;
+  }
+  function defaultSortKey() {
+    if (S.color === "nh" || S.color === "none") return "nh";
+    return S.color;
+  }
+  function renderStocks() {
+    var tb = $("st-table"), cols = stockCols(), idx = VIEWS[S.view].idx.filter(function (i) { return passes(P[i]); });
+    clear(tb);
+    var sk = S.sortKey || defaultSortKey(), sc = null;
+    cols.forEach(function (c) { if (c.key === sk) sc = c; });
+    if (!sc) { sc = cols[4]; sk = sc.key; }
+    var dir = S.sortDir;
+    idx.sort(function (a, b) {
+      var x = sc.sort(P[a]), y = sc.sort(P[b]);
+      if (x === null || x === undefined) return 1;
+      if (y === null || y === undefined) return -1;
+      if (typeof x === "string") return dir * x.localeCompare(y, "ja");
+      return dir * (x - y);
+    });
+    var head = el("tr");
+    cols.forEach(function (c) {
+      var th = el("th", (c.cls ? c.cls + " " : "") + "sortable", c.label + (c.key === sk ? (dir < 0 ? " ▼" : " ▲") : ""));
+      th.tabIndex = 0;
+      th.setAttribute("aria-sort", c.key === sk ? (dir < 0 ? "descending" : "ascending") : "none");
+      function go() { if (S.sortKey === c.key || (!S.sortKey && c.key === sk)) S.sortDir = -S.sortDir; else { S.sortKey = c.key; S.sortDir = typeof c.sort(P[0]) === "string" ? 1 : -1; } renderStocks(); }
+      th.addEventListener("click", go);
+      th.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+      head.appendChild(th);
+    });
+    var thead = el("thead"); thead.appendChild(head); tb.appendChild(thead);
+    var body = el("tbody");
+    idx.slice(0, S.rows).forEach(function (pi) {
+      var p = P[pi], tr = el("tr");
+      tr.dataset.pi = String(pi);
+      if (pi === S.sel) tr.className = "on";
+      cols.forEach(function (c) { tr.appendChild(el("td", c.cls, c.get(p))); });
+      tr.addEventListener("click", function () { select(pi); });
+      body.appendChild(tr);
+    });
+    tb.appendChild(body);
+    var f = [];
+    if (S.cluster >= 0) f.push(cname(S.cluster));
+    if (S.sector >= 0) f.push(META.s17[S.sector]);
+    $("st-title").textContent = "銘柄の表" + (f.length ? "（" + f.join("・") + "）" : "");
+    $("st-note").textContent = idx.length.toLocaleString("ja-JP") + " 銘柄のうち " + Math.min(S.rows, idx.length).toLocaleString("ja-JP") + " 行。見出しを選ぶと並べ替えます。リターンの単位は %。";
+    $("b-more").hidden = idx.length <= S.rows;
+  }
+  function markStockRow() {
+    var rows = $("st-table").querySelectorAll("tbody tr");
+    for (var i = 0; i < rows.length; i++) rows[i].className = rows[i].dataset.pi === String(S.sel) ? "on" : "";
+  }
+
+  function similar(pi, count) {
+    var cols = modeMeta0().cols, v = S.view, idx = VIEWS[v].idx, me = idx.indexOf(pi), rk = cols.map(function (c) { return ranks(v, "f_" + c); });
+    var w = {};
+    META.features.forEach(function (f) { w[f.key] = f.block; });
+    var nb = {};
+    cols.forEach(function (c) { nb[w[c]] = (nb[w[c]] || 0) + 1; });
+    var out = [];
+    for (var i = 0; i < idx.length; i++) {
+      if (i === me) continue;
+      var d = 0;
+      for (var j = 0; j < cols.length; j++) {
+        var a = rk[j][me] === null ? 0.5 : rk[j][me], b = rk[j][i] === null ? 0.5 : rk[j][i];
+        d += (a - b) * (a - b) / nb[w[cols[j]]];
+      }
+      out.push([d, idx[i]]);
+    }
+    out.sort(function (a, b) { return a[0] - b[0]; });
+    return out.slice(0, count);
+  }
+  function renderDetail() {
+    var box = $("detail-body");
+    clear(box);
+    if (S.sel < 0 || P[S.sel][F.d] !== S.view) {
+      box.appendChild(el("p", "sub", "地図の点か、下の表の行を選ぶと、その銘柄の数字と、似ている銘柄が出ます。"));
+      return;
+    }
+    var p = P[S.sel], v = viewMeta();
+    box.appendChild(el("div", "name", (p[F.name] || "") + "（" + p[F.code].slice(0, 4) + "）"));
+    var chips = el("div", "chips");
+    [META.s17[p[F.s17]], META.mkt[p[F.mkt]], cname(p[clKey()]), nhText(p)].forEach(function (t) { if (t) chips.appendChild(el("span", "chip", t)); });
+    box.appendChild(chips);
+    var dl = el("dl", "kv");
+    function kv(a, b) { dl.appendChild(el("dt", null, a)); dl.appendChild(el("dd", null, b)); }
+    kv("時価総額", fmt(p[F.mcap], 0, "億円"));
+    kv("売買代金（20日平均）", fmt(p[F.tv], 1, "億円"));
+    META.trail.forEach(function (h) { kv("過去" + h + "営業日", pct(p[F["tr" + h]])); });
+    v.fwd.forEach(function (h) { kv("その後" + h + "営業日", pct(p[F["fw" + h]])); });
+    box.appendChild(dl);
+    var local = VIEWS[S.view].idx.indexOf(S.sel);
+    ["tech", "fund"].forEach(function (block) {
+      box.appendChild(el("div", "feat-h", (block === "tech" ? "テクニカル" : "ファンダメンタルズ") + "（棒 = 同じ時点の全銘柄の中での順位。縦線が真ん中）"));
+      var wrap = el("div", "feat");
+      META.features.filter(function (f) { return f.block === block; }).forEach(function (f) {
+        var val = p[F["f_" + f.key]], r = ranks(S.view, "f_" + f.key)[local];
+        var lab = el("span", "lab", f.label); lab.title = f.label;
+        wrap.appendChild(lab);
+        wrap.appendChild(el("span", "val", val === null ? "値なし" : fmt(val, f.digits, f.unit)));
+        var bar = el("div", "pbar");
+        if (r !== null) { var fill = el("i"); fill.style.left = Math.min(50, r * 100) + "%"; fill.style.width = Math.abs(r - 0.5) * 100 + "%"; bar.appendChild(fill); }
+        wrap.appendChild(bar);
+      });
+      box.appendChild(wrap);
+    });
+    box.appendChild(el("div", "feat-h", "似ている銘柄（" + modeMeta0().label + "の入力で近い順）"));
+    var near = el("div", "near");
+    similar(S.sel, 8).forEach(function (s) {
+      var q = P[s[1]], b = el("button");
+      b.type = "button";
+      b.appendChild(el("span", null, (q[F.name] || "") + "（" + q[F.code].slice(0, 4) + "）"));
+      b.appendChild(el("span", null, cname(q[clKey()])));
+      b.addEventListener("click", function () { select(s[1]); });
+      near.appendChild(b);
+    });
+    box.appendChild(near);
+  }
+
+  function renderNotes() {
+    var box = $("notes"), mm = modeMeta(), r = META.rule, v0 = META.views[0];
+    clear(box);
+    box.appendChild(el("h2", null, "作り方と読み方"));
+    function h(t) { box.appendChild(el("h3", null, t)); }
+    function para(t) { box.appendChild(el("p", null, t)); }
+    function list(items) { var ul = el("ul"); items.forEach(function (t) { ul.appendChild(el("li", null, t)); }); box.appendChild(ul); }
+    h("母集団");
+    var fn = META.funnel[v0.date];
+    para("予測モデルと同じ除外をかけた銘柄です。20日平均の売買代金が " + r.min_trading_value + " 億円以上、ETF・REIT と普通株以外を除く、78週（" + r.high_window + "営業日）の高値が定義できる（上場からその日数がたっている）。" +
+         (fn ? v0.date + " は、上場 " + fn.listed.toLocaleString("ja-JP") + " → 78週高値が定義できる " + fn.high_window.toLocaleString("ja-JP") + " → 売買代金の条件 " + fn.liquidity.toLocaleString("ja-JP") + " → 普通株 " + fn.common.toLocaleString("ja-JP") + " → 地図に載せた " + v0.n.toLocaleString("ja-JP") + " 銘柄。" : ""));
+    h("地図に使う列（" + META.features.length + "列）");
+    var cols = el("div", "cols");
+    ["tech", "fund"].forEach(function (block) {
+      var d = el("div"), groups = {}, order = [];
+      META.features.filter(function (f) { return f.block === block; }).forEach(function (f) { if (!groups[f.group]) { groups[f.group] = []; order.push(f.group); } groups[f.group].push(f.label); });
+      d.appendChild(el("p", "sub", block === "tech" ? "テクニカル" : "ファンダメンタルズ（その日までに開示された直近の決算）"));
+      var ul = el("ul");
+      order.forEach(function (g) { ul.appendChild(el("li", null, g + ": " + groups[g].join("、"))); });
+      d.appendChild(ul); cols.appendChild(d);
+    });
+    box.appendChild(cols);
+    para("どの列も、同じ日の銘柄の中での順位（0〜1）に直してから使います。値が無い列は真ん中（0.5）として扱います。テクニカルとファンダは、合計の重みが同じになるようにそろえています。");
+    h("クラスタ");
+    var q = null;
+    (mm.quality || []).forEach(function (x) { if (x.k === META.k) q = x; });
+    para("k-means で " + META.k + " 個に分けています（全 " + r.count + " 時点をまとめて当てはめるので、どの時点でも同じ番号は同じ意味）。番号は第1主成分の小さい順です。" +
+         (q ? "この地図のシルエット係数は " + q.silhouette.toFixed(2) + "（1 に近いほど島がはっきり分かれ、0 に近いほど重なる）。銘柄ははっきりした島には分かれておらず、ひと続きの雲を区切ったものと読んでください。" +
+              "乱数を変えて当てはめ直したときの分け方の一致度（調整ランド指数。1 で同じ。初期値 5 通りの速い目安）は " + q.ari_seed.toFixed(2) + "。" : ""));
+    h("色");
+    list(["新高値: 日中の高値が、それまでの78週の高値を超えた日からの営業日数。",
+          "過去のリターン: その日の終値までの 20・60・120 営業日の騰落率。",
+          "その後のリターン: 翌営業日の寄りで買い、20・60・120 営業日後の 5 日平均の終値で測った騰落率。過去の時点でだけ選べます。"]);
+    h("読むときの注意");
+    list(["テクニカルを使う地図では、過去のリターンや高値との距離は地図の入力そのものです。色がきれいに分かれるのは作りの上で当然で、発見ではありません。新高値や過去のリターンが決算の数字とどう重なるかは「ファンダだけ」の地図で見てください。",
+          "「その後のリターン」は過去に起きたことで、これからも同じになるとは限りません。「その後のリターンは続いているか」の表で、たまたまその時点だけの話でないかを確かめてください。",
+          "中央値の差と平均の差は、同じクラスタでも違って見えることがあります。大きく上がる銘柄が少しだけ混じるクラスタは、中央値では全体より下でも、上位1割に入る割合は高くなります。",
+          "集計は、全銘柄を同じ金額ずつ持ったとして数えています。手数料や売買のしやすさは引いていません。クラスタ・地図・期間をたくさん並べているので、小さな差は偶然でも出ます。売買の規則ではなく、銘柄を見渡すための地図です。",
+          "t-SNE の地図は時点ごとに作っています。時点を切り替えると点の並びは変わります（クラスタの番号と主成分の軸は全時点で共通）。"]);
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
