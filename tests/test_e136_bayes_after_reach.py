@@ -16,7 +16,8 @@
 - 下落確率: 重みが1点なら式と同じ。X = 0 は ŝ に依らない
 - 前向き: 過去 = 期間の最初の日より前に到達後の値動きが出そろった事象。後の期間の事象・決める時点より後の足を変えても、
   その時点までの予測は変わらない。基準・区切りは過去だけで決まる
-- 物差しと判定: 月でまとめた標準誤差が手の計算と合う。判定1 は全部のマスがそろったときだけ、判定2・3 の読み方
+- 物差しと判定: 月でまとめた標準誤差が手の計算と合う。判定1 は全部のマスがそろったときだけ、判定2・3 の読み方。
+  線を変えたときの外れたマスの数（参考）は、判定の線では判定1 と同じ数になる
 - 一通り: コーシーの世界ではコーシーの型が通って正規の型が落ちる。t の世界ではコーシーの型が落ち、t の型が自由度を
   取り戻して通る。事象ごとの違いが無い世界では「更新が効く」にならない。荒い銘柄ほど伸びが低い世界では「材料になる」。
   報告に銘柄コードが出ない
@@ -599,6 +600,22 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual((j["n_cells"], j["bad"], j["bad_gap"], j["bad_brier"]), (27, 2, 1, 1))
         self.assertAlmostEqual(j["worst_gap"], 0.09)
 
+    def test_bad_at_counts_cells_per_line(self):
+        rng = np.random.default_rng(4)
+        n = 600
+        month = np.arange(n) % 30
+        cells = []
+        for shift in (0.0, 0.035, 0.045, 0.06, 0.12):                      # 予測を少しずつ上にずらす
+            y = (rng.random(n) < 0.3).astype(float)
+            cells.append(E.cell_stats(np.full(n, y.mean() + shift), y, np.full(n, y.mean()), month))
+        self.assertEqual(E.bad_at(cells, E.Z_CELLS), E.judge_fit(cells)["bad"])   # 判定の線なら、判定1 の数と同じ
+        by = E.bad_by_line(cells)
+        self.assertEqual(list(by), [f"{z:g}" for z in E.RULER_LINES])
+        counts = list(by.values())
+        self.assertEqual(counts, sorted(counts, reverse=True))             # 線を広げるほど、外れるマスは減る
+        self.assertEqual(E.bad_at(cells, 0.0), 4)                          # 線が 0 でも、ずれが 2pt 以内のマスは外れない
+        self.assertEqual(E.bad_at(cells, 1e9), 0)
+
     def test_update_rule(self):
         rng = np.random.default_rng(2)
         n = 3000
@@ -721,6 +738,9 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(set(r["picked_nu"]), {4.0})
         self.assertTrue(r["fit"]["t"]["ok"], r["fit"]["t"])
         self.assertEqual(r["update"]["t"]["reading"], "効く")              # 事象ごとに幅が違う世界 → 足で幅を学ぶと当たる
+        for arm in E.ARMS:
+            f = r["fit"][arm]
+            self.assertEqual(f["bad_at"][f"{E.Z_CELLS:g}"], f["bad"], arm)   # 参考の数え方は、判定の線では判定1 と同じ
         nw = r["narrow"]["t"]
         self.assertEqual(sorted(nw), [5, 10])
         self.assertLess(nw[10]["eta"], nw[5]["eta"])                       # 幅の事後分布は足が増えるほど狭まる
@@ -749,7 +769,8 @@ class EndToEndTest(unittest.TestCase):
             E.report(self.res["t4"])
         out = buf.getvalue()
         self.assertIsNone(re.search(r"S\d{4}", out))
-        for word in ("判定1", "判定2", "判定3", "まとめ", "コーシー", "t 分布", "正規", "事後分布の狭まり方"):
+        for word in ("判定1", "判定2", "判定3", "まとめ", "コーシー", "t 分布", "正規", "事後分布の狭まり方",
+                     "線を変えたときの外れたマスの数"):
             self.assertIn(word, out)
         text = json.dumps(E134._plain(self.res["t4"]), ensure_ascii=False)
         self.assertIsNone(re.search(r"S\d{4}", text))

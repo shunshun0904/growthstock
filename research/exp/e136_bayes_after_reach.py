@@ -88,6 +88,7 @@
   - 買値から見た損益（到達日の終値から N本持った場合）と、今の売り方の +10%
   - 正例と確定した日（20営業日目）の終値から測った下落の頻度（正例に限る。先読みの無い「正例になった後」）
   - 自由度 ν ごとの当たり方（コーシーから正規までのどこが合うか）と、t 分布の型が選んだ ν
+  - 判定1 の線を 3SE・4SE に変えたときの外れたマスの数（線の確かめ --ruler の後に足した。§109-0）
   - 型を N本ぶんの値動きに直接当てはめたとき（日足を足す仮定を使わない。更新もしない）
   - 足が届いて事後分布がどれだけ狭まるか（位置 λ・幅 η の事後分布の標準偏差 ÷ 事前分布の標準偏差。5本後・10本後）。
     質問の前に運用者に伝えた見込み「届く足が教えてくれるのは主に幅で、向きはほとんど分からない」の確かめ
@@ -185,6 +186,8 @@ MIN_PAST = 500
 Z = 2.0
 Z_CELLS = 3.5
 TOL = 0.02
+#: 物差しの確かめ（--ruler）で並べる線の候補（Z_CELLS はこの中から決めた）。結果にも、線ごとの外れたマスの数を参考に並べる
+RULER_LINES: Tuple[float, ...] = (3.0, 3.5, 4.0)
 #: 判定3 で見るマス（10本後に 5%以上安い）
 KEY: Tuple[int, float] = (10, 0.05)
 #: t 分布の和の表（乱数の回数・種・表の点の数）
@@ -824,6 +827,15 @@ def judge_fit(cells: Sequence[Dict]) -> Dict:
             "dbrier": float(np.mean([c["dbrier"] for c in cells]))}
 
 
+def bad_at(cells: Sequence[Dict], z: float) -> int:
+    """線を z × SE に変えたときに、①② のどちらかを外すマスの数（参考。z = Z_CELLS なら judge_fit の bad と同じ）。"""
+    return int(sum((abs(c["gap"]) > max(z * c["gap_se"], TOL)) or (c["dbrier"] > z * c["dbrier_se"]) for c in cells))
+
+
+def bad_by_line(cells: Sequence[Dict]) -> Dict[str, int]:
+    return {f"{z:g}": bad_at(cells, z) for z in RULER_LINES}
+
+
 def update_effect(p_post: np.ndarray, p_prior: np.ndarray, y: np.ndarray, month: np.ndarray) -> Dict:
     """Brier の差（更新あり − 更新なし）。事象ごとに全部のマスを平均してから、月でまとめた標準誤差を付ける。"""
     y = np.asarray(y, dtype=float)
@@ -959,7 +971,7 @@ def run(ev: Events, plan: Optional[List[Dict]] = None, nus: Sequence[float] = NU
     res["fit"] = {}
     for a in ARMS:
         cells = cells_of(arms[a])
-        res["fit"][a] = {"cells": cells, **judge_fit(cells)}
+        res["fit"][a] = {"cells": cells, **judge_fit(cells), "bad_at": bad_by_line(cells)}
     res["picked_nu"] = [float(v) for v in picked]
 
     # 判定2
@@ -989,15 +1001,17 @@ def run(ev: Events, plan: Optional[List[Dict]] = None, nus: Sequence[float] = NU
                  for i, a in enumerate(AHEAD)]}
     res["by_nu"] = []
     for vi, nu in enumerate(models["nus"]):
-        j = judge_fit(cells_of(models["pred"][vi]))
+        nu_cells = cells_of(models["pred"][vi])
+        j = judge_fit(nu_cells)
         res["by_nu"].append({"nu": nu, "bad": j["bad"], "bad_gap": j["bad_gap"], "bad_brier": j["bad_brier"],
+                             "bad_at": bad_by_line(nu_cells),
                              "worst_gap": j["worst_gap"], "dbrier": j["dbrier"], "marg": float(models["marg"][vi].mean()),
                              "theta_last": [float(v) for v in models["theta"][vi, -1]],
                              "em_max": int(models["iters"][vi].max())})
     res["direct"] = {}
     for a in ARMS:
         cells = cells_of(direct[a])
-        res["direct"][a] = {"cells": cells, **judge_fit(cells)}
+        res["direct"][a] = {"cells": cells, **judge_fit(cells), "bad_at": bad_by_line(cells)}
     res["direct_nu"] = {nu_name(v): int(sum(1 for q in direct_nu if q == v)) for v in sorted(set(direct_nu))}
     res["narrow"] = narrowing(models, plan)
     res["spread"] = spread_growth(ev)
@@ -1105,6 +1119,8 @@ def report(res: Dict) -> None:
         log(f"  {ARM_JA[arm]}: 外れたマス {f['bad']}/{f['n_cells']}（① {f['bad_gap']}・② {f['bad_brier']}）・一番大きなずれ "
             f"{f['worst_gap'] * 100:.1f}pt・Brier の基準との差（27マスの平均）{f['dbrier']:+.5f} → "
             f"{'当たる' if f['ok'] else '当たらない'}")
+    log("  線を変えたときの外れたマスの数（参考。判定は " + f"{Z_CELLS:g}SE）: " + "・".join(
+        f"{ARM_JA[a]} " + " ".join(f"{z}SE {k}" for z, k in res["fit"][a]["bad_at"].items()) for a in ARMS))
     nus = res["picked_nu"]
     log("  t 分布の型が選んだ自由度（期間ごと）: " + " ".join(nu_name(v) for v in nus))
 
@@ -1149,7 +1165,8 @@ def report(res: Dict) -> None:
     log("  自由度ごとの当たり方（27マス。周辺尤度は過去の事象の 1事象あたり・期間の平均）")
     for r in res["by_nu"]:
         th = r["theta_last"]
-        log(f"     ν = {nu_name(r['nu']):<10} 外れたマス {r['bad']:>2}/27（① {r['bad_gap']:>2}・② {r['bad_brier']:>2}）・"
+        log(f"     ν = {nu_name(r['nu']):<10} 外れたマス {r['bad']:>2}/27（① {r['bad_gap']:>2}・② {r['bad_brier']:>2}。"
+            + " ".join(f"{z}SE なら {k}" for z, k in r["bad_at"].items() if float(z) != Z_CELLS) + "）・"
             f"一番大きなずれ {r['worst_gap'] * 100:5.1f}pt・Brier の基準との差 {r['dbrier']:+.5f}・周辺対数尤度 {r['marg']:.3f}・"
             f"最後の期間の事前分布 μλ {th[0]:+.3f} σλ {th[1]:.3f} μη {th[2]:+.3f} ση {th[3]:.3f}・EM 最大 {r['em_max']}回")
     log("  型を N本ぶんの値動きに直接当てはめたとき（日足を足す仮定なし・更新なし）")
@@ -1276,9 +1293,6 @@ def selfcheck(workers: int, n: int = 5600, seed: int = 136) -> Dict:
 #: 判定1 の線の確かめに使う世界（合っている型だけを回す）
 RULER_WORLDS: Tuple[Tuple[str, float], ...] = (("コーシーの世界", 1.0), ("t 分布（自由度 4）の世界", 4.0),
                                                ("正規の世界", float("inf")))
-#: 確かめで並べる線の候補（Z_CELLS はこの確かめで決めた）
-RULER_LINES: Tuple[float, ...] = (3.0, 3.5, 4.0)
-
 
 def _ruler_one(job) -> Dict:
     """合っている型で1回。27マスの「ずれ ÷ SE」（ずれが TOL を超えるマスだけ）と「Brier の差 ÷ SE」の一番大きな値。"""
