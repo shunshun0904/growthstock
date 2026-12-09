@@ -816,5 +816,218 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("前向きの期間", out)
 
 
+def reshaped(ev, shape):
+    """到達後 k 本目の足を shape[k] 倍にした事象（作りものの世界に「到達直後の足が大きい」形を入れる）。"""
+    u = ev.u * np.asarray(shape, dtype=float)[None, :]
+    path = np.exp(np.concatenate([np.zeros((len(ev), 1)), np.cumsum(u * ev.s[:, None], axis=1)], axis=1))
+    fields = {f: getattr(ev, f) for f in ev.__dataclass_fields__}
+    fields["path"] = path
+    return E.Events(**fields)
+
+
+class AfterTest(unittest.TestCase):
+    """結果を見た後に足した集計（--after。判定に使わない）。"""
+
+    SHAPE = 0.9 + 0.5 * np.exp(-np.arange(1, E.POST + 1) / 4.0)            # 1本目 1.29 → 30本目 0.90
+
+    def test_half_iqr(self):
+        self.assertAlmostEqual(E.half_iqr(np.array([0.0, 1.0, 2.0, 3.0, 4.0])), 1.0)
+        self.assertAlmostEqual(E.half_iqr(np.random.default_rng(0).standard_normal(200_000)), 0.6745, delta=0.01)
+
+    def test_width_by_bar_follows_the_shape(self):
+        ev = E.synth_events(4000, nu=INF, seed=3, sd_lam=0.0, sd_eta=0.0)
+        flat = E.width_by_bar(ev)
+        self.assertEqual([(r["first"], r["last"]) for r in flat], list(E.AFTER_BANDS))
+        self.assertEqual((flat[0]["first"], flat[-1]["last"]), (1, E.POST))
+        covered = [k for a, b in E.AFTER_BANDS for k in range(a, b + 1)]
+        self.assertEqual(covered, list(range(1, E.POST + 1)))              # 帯は 1〜30本目を重なりなく覆う
+        for r in flat:
+            self.assertAlmostEqual(r["over_s"], 0.6745, delta=0.05)        # 同じ分布の世界では、どの帯も同じ大きさ
+            self.assertLess(r["pct"], r["over_s"] * 0.03)                  # 値動きそのもの = ŝ（1% 前後）を掛けた大きさ
+        bent = E.width_by_bar(reshaped(ev, self.SHAPE))
+        self.assertAlmostEqual(bent[0]["over_s"] / flat[0]["over_s"], self.SHAPE[0], places=6)
+        self.assertGreater(bent[0]["over_s"], bent[-1]["over_s"] * 1.3)
+
+    def test_width_by_tier(self):
+        ev = E.synth_events(3000, nu=INF, seed=4, sd_lam=0.0, sd_eta=0.0)
+        t = E.width_by_tier(ev)
+        self.assertEqual([r["tier"] for r in t], [0, 1, 2])
+        self.assertEqual(sum(r["n"] for r in t), len(ev))
+        self.assertLess(t[0]["s_median"], t[1]["s_median"])
+        self.assertLess(t[1]["s_median"], t[2]["s_median"])
+        for r in t:
+            self.assertEqual([(b["first"], b["last"]) for b in r["bands"]], list(E.AFTER_TIER_BANDS))
+            for b in r["bands"]:
+                self.assertAlmostEqual(b["over_s"], 0.6745, delta=0.06)    # 幅が ŝ に比例する世界では、倍率は3つとも同じ
+        self.assertGreater(t[2]["bands"][0]["pct"], t[0]["bands"][0]["pct"] * 1.5)   # 値動きそのものは荒い銘柄のほうが大きい
+
+    def test_direction_after(self):
+        d = E.direction_after(E.synth_events(6000, nu=INF, seed=5, sd_lam=0.0, sd_eta=0.0))
+        self.assertEqual(d["n_down"] + d["n_up"], 6000)
+        self.assertEqual([s["ahead"] for s in d["spans"]], [5, 20])
+        for s in d["spans"]:                                               # 足が互いに無関係なら、前の向きは次の向きを教えない
+            self.assertAlmostEqual(s["fall_after_down"], s["fall_after_up"], delta=0.05)
+        self.assertAlmostEqual(d["rank_corr"], 0.0, delta=0.05)
+        pers = E.direction_after(E.synth_events(6000, nu=INF, seed=5, sd_lam=1.0, sd_eta=0.0))
+        self.assertGreater(pers["spans"][0]["fall_after_down"], pers["spans"][0]["fall_after_up"] + 0.2)   # 事象ごとに向きが違えば続く
+        self.assertGreater(pers["rank_corr"], 0.3)
+        ev, _, _ = events_of({"1000": stock(post=111.0 * np.cumprod(np.r_[np.full(5, 0.99), np.full(25, 1.01)]))})
+        self.assertEqual(len(ev), 1)
+        one = E.direction_after(ev)                                        # 手で: 5本下げて、その後は上げ続ける
+        self.assertEqual((one["n_down"], one["n_up"]), (1, 0))
+        self.assertEqual(one["spans"][0]["fall_after_down"], 0.0)
+        self.assertAlmostEqual(one["spans"][0]["mean_after_down"], 1.01 ** 5 - 1.0)
+        self.assertAlmostEqual(one["spans"][1]["mean_after_down"], 1.01 ** 20 - 1.0)
+        self.assertTrue(np.isnan(one["spans"][0]["mean_after_up"]))
+
+    def test_hold_by_prob(self):
+        """下落確率の3等分は、決める時点ごとに「その時点の確率」と「その時点からの値動き」で比べる。"""
+        ev = E.synth_events(1500, nu=INF, seed=13, mu_eta=0.8)
+        plan = E.forward_plan(ev, min_past=300)
+        h = E.hold_by_prob(ev, plan, LAM, ETA)
+        self.assertEqual(sorted(h), list(E.STEPS))
+        rows = np.sort(np.concatenate([sp["eval"] for sp in plan]))
+        pred = E.run_models(ev, plan, nus=(INF,), lam=LAM, eta=ETA)["pred"][0]
+        Y, R = E.outcomes(ev)
+        ki, ni = E.CELLS.index(E.KEY), E.AHEAD.index(E.KEY[0])
+        for ji, j in enumerate(E.STEPS):
+            p = pred[ji, ki, rows].astype(float)
+            lo, hi = np.quantile(p, [1 / 3, 2 / 3])
+            top, low = p > hi, p <= lo
+            self.assertEqual((h[j]["freq"]["n1"], h[j]["freq"]["n0"]), (int(top.sum()), int(low.sum())))
+            self.assertAlmostEqual(h[j]["freq"]["m1"], Y[ji, ki, rows][top].mean())
+            self.assertAlmostEqual(h[j]["mean"]["m0"], R[ji, ni, rows][low].mean())
+            self.assertAlmostEqual(h[j]["pred"][2], p[top].mean())
+            self.assertLess(h[j]["pred"][0], h[j]["pred"][1])
+            self.assertLess(h[j]["pred"][1], h[j]["pred"][2])
+            self.assertEqual([len(t) for t in h[j]["tiers"]], [len(E.AHEAD)] * 3)
+            self.assertEqual(sum(t[0]["n"] for t in h[j]["tiers"]), len(rows))
+            self.assertTrue(h[j]["a"], j)                                  # 確率が高い組のほうが、実際に下落が多い
+            self.assertFalse(h[j]["b"], j)                                 # 伸びに差を仕込んでいない世界なので、平均は同じ
+
+    def test_by_year(self):
+        ev = E.synth_events(2000, nu=INF, seed=6)
+        rows = E.by_year(ev)
+        self.assertEqual(sum(r["n"] for r in rows), len(ev))
+        self.assertEqual([r["year"] for r in rows], sorted(r["year"] for r in rows))
+        self.assertEqual(rows[0]["year"], 2018)
+        Y, R = E.outcomes(ev)
+        w = np.array([r["n"] for r in rows], dtype=float)
+        self.assertAlmostEqual(np.average([r["freq"] for r in rows], weights=w), Y[0, E.CELLS.index(E.KEY)].mean())
+        self.assertAlmostEqual(np.average([r["mean"] for r in rows], weights=w), R[0, E.AHEAD.index(E.KEY[0])].mean())
+
+    def test_base_gap_by_hand(self):
+        ev = E.synth_events(1500, nu=INF, seed=7)
+        plan = E.forward_plan(ev, min_past=300)
+        g = E.base_gap(ev, plan)
+        self.assertEqual(len(g["cells"]), 27)
+        self.assertEqual([(c["step"], c["ahead"], c["drop"]) for c in g["cells"][:4]],
+                         [(0, 5, 0.0), (0, 5, 0.05), (0, 5, 0.10), (0, 10, 0.0)])
+        Y, _ = E.outcomes(ev)
+        base = E.base_rates(Y, plan)
+        rows = np.concatenate([sp["eval"] for sp in plan])
+        self.assertAlmostEqual(g["cells"][0]["gap"], (base[0, 0, rows] - Y[0, 0, rows]).mean())
+        self.assertAlmostEqual(g["cells"][-1]["gap"], (base[2, 8, rows] - Y[2, 8, rows]).mean())
+        self.assertEqual(g["bad"], sum(abs(c["gap"]) > max(E.Z_CELLS * c["gap_se"], E.TOL) for c in g["cells"]))
+        self.assertEqual(g["periods"], len(plan))
+        ki = E.CELLS.index(E.KEY)
+        for ji, j in enumerate(E.STEPS):
+            d = [base[ji, ki, sp["eval"]].mean() - Y[ji, ki, sp["eval"]].mean() for sp in plan]
+            self.assertEqual(g["higher"][j], sum(v > 0 for v in d))
+            self.assertAlmostEqual(g["period_gap"][j][0], min(d))
+            self.assertAlmostEqual(g["period_gap"][j][1], max(d))
+
+    def test_width_shape_and_smooth(self):
+        ev = reshaped(E.synth_events(6000, nu=INF, seed=8, sd_lam=0.0, sd_eta=0.0), self.SHAPE)
+        want = self.SHAPE / self.SHAPE.mean()
+        shape = E.width_shape(ev.u)
+        self.assertAlmostEqual(shape.mean(), 1.0)
+        np.testing.assert_allclose(shape, want, atol=0.08)
+        smooth, coef = E.smooth_shape(shape)
+        self.assertAlmostEqual(smooth.mean(), 1.0)
+        np.testing.assert_allclose(smooth, want, atol=0.03)
+        self.assertEqual(sorted(coef), ["a", "b", "c"])
+        self.assertAlmostEqual(coef["c"], 4.0, delta=1.0)
+        exact, coef = E.smooth_shape(want)                                 # 形そのものを渡せば、そのまま戻る
+        np.testing.assert_allclose(exact, want, atol=1e-9)
+        self.assertEqual(coef["c"], 4.0)
+
+    def test_loglik_shaped(self):
+        u = np.random.default_rng(9).standard_normal((40, E.POST)) * 2.0
+        a = E.loglik(u, INF, LAM, ETA)
+        b = E.loglik_shaped(u, np.ones(E.POST), LAM, ETA)
+        self.assertEqual(sorted(b), [5, 10, E.POST])
+        for c in b:                                                        # 形が全部 1 なら、正規の型の対数尤度と同じ
+            np.testing.assert_allclose(b[c], a[c], rtol=2e-5, atol=2e-4)
+        lam, eta = np.array([-0.5, 0.0, 0.5]), np.array([-0.3, 0.4])
+        lam_g, eta_g = E.grid_axes(lam, eta)
+        ll = E.loglik_shaped(u[:4], self.SHAPE, lam, eta, counts=(2, 6), chunk=3)
+        for c in (2, 6):                                                   # 手で: k 本目の幅は e^η × 形
+            want = np.zeros((4, 6))
+            for g in range(6):
+                want[:, g] = stats.norm.logpdf(u[:4, :c], loc=lam_g[g], scale=np.exp(eta_g[g]) * self.SHAPE[:c]).sum(axis=1)
+            np.testing.assert_allclose(ll[c], want, rtol=2e-5, atol=2e-5)
+        with self.assertRaises(ValueError):
+            E.loglik_shaped(u, np.ones(4), lam, eta, counts=(5,))
+
+    def test_same_events_sees_the_shape(self):
+        """到達直後の足が大きい世界では、形を入れない型は更新後に出しすぎ、形を入れると消える（109-1 の読み方の確かめ）。"""
+        ev = reshaped(E.synth_events(3000, nu=INF, seed=10, mu_eta=0.8), self.SHAPE)
+        flat = E.same_events(ev, INF, None, LAM, ETA)
+        bent = E.same_events(ev, INF, E.width_shape(ev.u), LAM, ETA)
+        self.assertEqual((flat["shaped"], bent["shaped"], flat["n"]), (False, True, 3000))
+        self.assertEqual(len(flat["cells"]), 27)
+        f, b = E.gap_summary(flat["cells"]), E.gap_summary(bent["cells"])
+        self.assertEqual(sorted(f), list(E.STEPS))
+        self.assertLess(f[0]["mean"], -0.007)        # 到達日: 事前分布の幅は 30本の平均なので、大きい最初の足を小さく見る
+        self.assertGreater(f[5]["mean"], 0.012)      # 5本後: 大きい最初の足で幅を学ぶので、おさまった後の足を大きく見る
+        self.assertGreater(f[10]["mean"], 0.012)
+        for j in E.STEPS:
+            self.assertLess(abs(b[j]["mean"]), 0.012, j)
+            self.assertLess(abs(b[j]["mean"]), abs(f[j]["mean"]), j)
+        self.assertGreater(bent["marg"], flat["marg"])
+        cells = [{"step": 0, "drop": 0.0, "gap": 9.0}, {"step": 0, "drop": 0.05, "gap": 0.01}, {"step": 0, "drop": 0.1, "gap": 0.03},
+                 {"step": 5, "drop": 0.05, "gap": -0.02}]
+        s = E.gap_summary(cells)                                           # 下落の線が 0 のマスは入れない
+        self.assertEqual((s[0]["min"], s[0]["max"], s[5]["mean"]), (0.01, 0.03, -0.02))
+        self.assertAlmostEqual(s[0]["mean"], 0.02)
+        with self.assertRaises(ValueError):
+            E.same_events(ev, 4.0, np.ones(E.POST), LAM, ETA)
+
+    def test_same_events_without_a_shape_matches_the_forward_machinery(self):
+        ev = E.synth_events(600, nu=INF, seed=12, mu_eta=0.8)
+        r = E.same_events(ev, INF, None, LAM, ETA)
+        ll = E.loglik(ev.u, INF, LAM, ETA)
+        theta, marg, _ = E.fit_prior(ll[E.POST], LAM, ETA)
+        np.testing.assert_allclose(r["theta"], theta)
+        self.assertAlmostEqual(r["marg"], marg)
+        lam_g, eta_g = E.grid_axes(LAM, ETA)
+        post = E.posterior(E.prior_weights(theta, LAM, ETA), ll[5])
+        p = E.predict(post, ev.s, INF, 10, 0.05, E.SumCdf(), lam_g, np.exp(eta_g))
+        Y, _ = E.outcomes(ev)
+        cell = [c for c in r["cells"] if (c["step"], c["ahead"], c["drop"]) == (5, 10, 0.05)][0]
+        self.assertAlmostEqual(cell["pred"], p.mean())
+        self.assertAlmostEqual(cell["gap"], p.mean() - Y[1, E.CELLS.index((10, 0.05))].mean())
+
+    def test_after_runs_and_reports_only_aggregates(self):
+        ev = E.synth_events(1200, nu=INF, seed=11, mu_eta=0.8)
+        res = E.after(ev, E.forward_plan(ev, min_past=300), lam=LAM, eta=ETA, draws=100_000, nus=(INF,))
+        self.assertEqual([(r["form"], r["shaped"]) for r in res["same_events"]],
+                         [("flat", False), ("by_bar", True), ("smooth", True)])
+        self.assertEqual(len(res["shape"]["by_bar"]), E.POST)
+        self.assertEqual(sorted(res["hold_by_prob"]), list(E.STEPS))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            E.report_after(res)
+        out = buf.getvalue()
+        self.assertIsNone(re.search(r"S\d{4}", out))
+        for word in ("結果を見た後に足した集計", "到達後の日足の大きさ", "ŝ の3等分ごと", "向き", "到達日の年ごと", "基準（過去の頻度）",
+                     "同じ事象で事前分布を決めて", "形を入れる（なめらかな形）", "下落確率（正規の型・前向き"):
+            self.assertIn(word, out)
+        text = json.dumps(E134._plain(res), ensure_ascii=False)
+        self.assertIsNone(re.search(r"S\d{4}", text))
+        json.loads(text)
+
+
 if __name__ == "__main__":
     unittest.main()

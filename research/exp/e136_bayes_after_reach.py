@@ -105,6 +105,19 @@
                 通り、合っていない型が落ちるか。銘柄ごとの違いが無い世界で判定2 が「効く」にならないか。荒い銘柄ほど
                 伸びが低い世界で判定3 が「材料になる」になるか
 
+結果を見た後に足した集計（--after。判定に使わない。§109-1 の結果を見てから足した。判定の線・予測の計算は変えていない）
+  t 分布・正規の型が、5本後・10本後に更新すると下落確率を 2〜4pt 大きく出しすぎた。その理由を見るための集計
+  - 到達後の日足の大きさ（四分位の幅 ÷ 2）が、到達後の本数とともにどう変わるか（ŝ の何倍か。ŝ の3等分ごとにも）
+  - 到達後の最初の 5本の向きと、その後の向き
+  - 下落確率（正規の型・前向き）で測る事象を3等分したときの、上と下の下落の頻度・平均の伸び（判定3 と同じ物差しを、
+    5本後・10本後に更新した確率にも当てる。判定3 そのものは到達日の時点だけ）
+  - 到達日の年ごとの下落の頻度と、基準（過去の頻度）− 実際の頻度（過去と測る期間で、下落の起きやすさが違ったか）
+  - 同じ事象で事前分布を決めて、同じ事象で測る（前向きではない。過去と測る期間の違いを取り除いて、型の置き方から来る
+    ずれだけを見る）。正規の型では、到達後 k 本目の足の幅を e^η × d_k と置いた場合も並べる（d_k = k 本目の日足の大きさの形。
+    本数ごとの値と、a + b × exp(−k ÷ c) でなめらかにした値）
+  結果に合わせて作った集計で、同じ事象で形も事前分布も決めているので、「形を入れれば当たる」ことの確かめにはならない
+  （それは別の実験で、回す前に決めて前向きに測る）
+
 読むときの注意（回す前から分かっていること）
   - 今の売り方は +10% の指値（日中の高値で届けば売れる）なので、終値で +10% に届いた日には必ずもう売れている。
     「到達日の終値から持ち続ける」は今の売り方には無い仮の話で、売りのルールを変えるなら別に売買の成績で確かめる
@@ -119,6 +132,7 @@
     exp=e136_bayes_after_reach.py --ruler 48     # 物差しの確かめ（判定1 の線。作りものの世界）
     exp=e136_bayes_after_reach.py --selfcheck    # 物差しの確かめ（判定の出方。作りものの世界）
     exp=e136_bayes_after_reach.py                # 全部（最大 6GB）
+    exp=e136_bayes_after_reach.py --after        # 結果を見た後に足した集計だけ（判定に使わない）
 """
 from __future__ import annotations
 
@@ -1343,6 +1357,315 @@ def ruler(reps: int, workers: int, sizes: Sequence[Tuple[int, int]] = ((5600, MI
     return out
 
 
+# --------------------------------------------------------------------------- 結果を見た後に足した集計（判定に使わない。§109-1）
+#
+# 本番の結果（判定1〜3）を見た後に、「t 分布・正規の型が、更新後に下落確率を大きく出しすぎるのはなぜか」を見るために足した。
+# 判定の線・予測の計算・上の関数は変えていない（足しただけ）。結果に合わせて作った集計なので、判定には使わない。
+
+#: 到達後の本数の帯（1本目、2本目、…、21〜30本目）
+AFTER_BANDS: Tuple[Tuple[int, int], ...] = ((1, 1), (2, 2), (3, 3), (4, 5), (6, 10), (11, 15), (16, 20), (21, 30))
+AFTER_TIER_BANDS: Tuple[Tuple[int, int], ...] = ((1, 5), (6, 10), (11, 20), (21, 30))
+#: 同じ事象で決めて同じ事象で測るときの自由度（t 分布の型が期間ごとに選んだ 4・5 のうちの 4 と、正規）
+AFTER_NUS: Tuple[float, ...] = (4.0, float("inf"))
+AFTER_HEAD = 5
+
+
+def half_iqr(x: np.ndarray) -> float:
+    """四分位の幅 ÷ 2。"""
+    q75, q25 = np.percentile(np.asarray(x, dtype=float), [75, 25])
+    return float((q75 - q25) / 2.0)
+
+
+def width_by_bar(ev: Events, bands: Sequence[Tuple[int, int]] = AFTER_BANDS) -> List[Dict]:
+    """到達後の日足の大きさ（四分位の幅 ÷ 2）を、到達後の本数の帯ごとに。over_s = ŝ の何倍か、pct = 値動きそのもの。"""
+    u = ev.u
+    lr = u * ev.s[:, None]
+    return [{"first": a, "last": b, "over_s": half_iqr(u[:, a - 1:b]), "pct": half_iqr(lr[:, a - 1:b])} for a, b in bands]
+
+
+def width_by_tier(ev: Events, bands: Sequence[Tuple[int, int]] = AFTER_TIER_BANDS) -> List[Dict]:
+    """
+    ŝ の3等分（事象の全部の3等分。0 = 穏やか・2 = 荒い）ごとの、到達後の日足の大きさ。
+    到達後の幅が ŝ に比例するなら、over_s（ŝ の何倍か）は3つとも同じになる。
+    """
+    u = ev.u
+    lr = u * ev.s[:, None]
+    lo, hi = np.quantile(ev.s, [1.0 / 3.0, 2.0 / 3.0])
+    tier = np.where(ev.s <= lo, 0, np.where(ev.s > hi, 2, 1))
+    out = []
+    for t in (0, 1, 2):
+        m = tier == t
+        out.append({"tier": t, "n": int(m.sum()), "s_median": float(np.median(ev.s[m])),
+                    "bands": [{"first": a, "last": b, "over_s": half_iqr(u[m, a - 1:b]), "pct": half_iqr(lr[m, a - 1:b])}
+                              for a, b in bands]})
+    return out
+
+
+def direction_after(ev: Events, head: int = AFTER_HEAD, spans: Sequence[int] = (5, 20)) -> Dict:
+    """
+    到達後の最初の head 本の向きと、その後の向き。fall_after_down = 最初の head 本で下げた事象のうち、次の N本でも下げた割合
+    （fall_after_up = 下げなかった事象のうち）。rank_corr = 最初の head 本の値動きと、次の spans[0] 本の値動きの順位の相関。
+    """
+    logp = np.log(ev.path)
+    first = logp[:, head]
+    down = first < 0
+    out: Dict = {"head": head, "n_down": int(down.sum()), "n_up": int((~down).sum()), "spans": []}
+    for a in spans:
+        nxt = logp[:, head + a] - logp[:, head]
+        out["spans"].append({"ahead": a, "fall_after_down": float((nxt[down] < 0).mean()) if down.any() else np.nan,
+                             "fall_after_up": float((nxt[~down] < 0).mean()) if (~down).any() else np.nan,
+                             "mean_after_down": float(np.expm1(nxt[down]).mean()) if down.any() else np.nan,
+                             "mean_after_up": float(np.expm1(nxt[~down]).mean()) if (~down).any() else np.nan})
+    nxt = logp[:, head + spans[0]] - logp[:, head]
+    out["rank_corr"] = float(pd.Series(first).corr(pd.Series(nxt), method="spearman"))
+    return out
+
+
+def by_year(ev: Events) -> List[Dict]:
+    """到達日の年ごとの、下落の頻度（KEY のマス。到達日から）・値動きの平均・到達後 POST 本の日足の大きさ（ŝ の何倍か）。"""
+    Y, R = outcomes(ev)
+    ki, ni = CELLS.index(KEY), AHEAD.index(KEY[0])
+    u = ev.u
+    year = np.asarray(ev.tau, dtype="datetime64[Y]").astype(np.int64) + 1970
+    out = []
+    for y in np.unique(year):
+        m = year == y
+        out.append({"year": int(y), "n": int(m.sum()), "freq": float(Y[0, ki, m].mean()), "mean": float(R[0, ni, m].mean()),
+                    "over_s": half_iqr(u[m]), "s_median": float(np.median(ev.s[m]))})
+    return out
+
+
+def base_gap(ev: Events, plan: List[Dict]) -> Dict:
+    """
+    基準（過去の頻度）− 実際の頻度（過去と測る期間で、下落の起きやすさが違ったかを見る）。
+    cells = 27マスの差と標準誤差、bad = 判定1 の ① を基準そのものに当てはめたときに外れるマスの数、
+    higher = KEY のマスで基準のほうが高かった期間の数（決める時点ごと）、period_gap = 期間ごとの差の最小と最大。
+    """
+    Y, _ = outcomes(ev)
+    base = base_rates(Y, plan)
+    rows = np.sort(np.concatenate([sp["eval"] for sp in plan]))
+    mo = months(ev.tau)[rows]
+    cells = []
+    for ji, j in enumerate(STEPS):
+        for ci, (a, x) in enumerate(CELLS):
+            gap, se = clustered_mean(base[ji, ci, rows] - Y[ji, ci, rows], mo)
+            cells.append({"step": j, "ahead": a, "drop": x, "gap": gap, "gap_se": se})
+    ki = CELLS.index(KEY)
+    higher, span = {}, {}
+    for ji, j in enumerate(STEPS):
+        d = [float(base[ji, ki, sp["eval"]].mean() - Y[ji, ki, sp["eval"]].mean()) for sp in plan]
+        higher[j] = int(sum(v > 0 for v in d))
+        span[j] = [float(min(d)), float(max(d))]
+    return {"cells": cells, "bad": int(sum(abs(c["gap"]) > max(Z_CELLS * c["gap_se"], TOL) for c in cells)),
+            "periods": len(plan), "higher": higher, "period_gap": span}
+
+
+def width_shape(u: np.ndarray) -> np.ndarray:
+    """到達後 k 本目の日足の大きさの形（k 本目の u の四分位の幅 ÷ 全部の本数での平均。平均は 1）。"""
+    q75, q25 = np.percentile(np.asarray(u, dtype=float), [75, 25], axis=0)
+    d = q75 - q25
+    return d / d.mean()
+
+
+def smooth_shape(shape: np.ndarray, rates: Sequence[float] = tuple(np.arange(1.0, 30.5, 0.5))) -> Tuple[np.ndarray, Dict[str, float]]:
+    """
+    形を a + b × exp(−k ÷ c)（k = 1, 2, …。数は3つ）でなめらかにする。a・b は最小二乗、c は rates の中で残りが一番小さいもの。
+    返すのは（平均を 1 にそろえた形, 3つの数）。
+    """
+    shape = np.asarray(shape, dtype=float)
+    k = np.arange(1, len(shape) + 1)
+    best = None
+    for c in rates:
+        X = np.column_stack([np.ones(len(k)), np.exp(-k / c)])
+        coef, *_ = np.linalg.lstsq(X, shape, rcond=None)
+        err = float(((X @ coef - shape) ** 2).sum())
+        if best is None or err < best[0]:
+            best = (err, float(c), coef)
+    fit = best[2][0] + best[2][1] * np.exp(-k / best[1])
+    return fit / fit.mean(), {"a": float(best[2][0]), "b": float(best[2][1]), "c": best[1]}
+
+
+def loglik_shaped(u: np.ndarray, shape: np.ndarray, lam: np.ndarray = LAM, eta: np.ndarray = ETA,
+                  counts: Sequence[int] = (5, 10, POST), chunk: int = 1024) -> Dict[int, np.ndarray]:
+    """
+    正規の型で、k 本目の足の幅を e^η × shape[k] と置いたときの対数尤度（返す形は loglik と同じ。shape が全部 1 なら
+    loglik(u, ∞) と同じ値）。
+    """
+    u = np.asarray(u, dtype=np.float32)
+    shape = np.asarray(shape, dtype=float)
+    n = len(u)
+    want = sorted({int(c) for c in counts if c > 0})
+    if want and want[-1] > min(u.shape[1], len(shape)):
+        raise ValueError(f"足・形が {min(u.shape[1], len(shape))}本ぶんしか無いのに {want[-1]}本ぶんを求めた")
+    L, E = len(lam), len(eta)
+    lam32, eta32, inv = lam.astype(np.float32), eta.astype(np.float32), np.exp(-eta).astype(np.float32)
+    out = {c: np.empty((n, L * E), dtype=np.float32) for c in want}
+    for a in range(0, n, chunk):
+        b = min(n, a + chunk)
+        acc = np.zeros((b - a, L, E), dtype=np.float32)
+        for kk in range(want[-1] if want else 0):
+            z = (u[a:b, kk, None] - lam32[None, :])[:, :, None] * (inv / np.float32(shape[kk]))[None, None, :]
+            acc += log_pdf(z, float("inf")) - np.float32(np.log(shape[kk]))
+            if kk + 1 in out:
+                out[kk + 1][a:b] = (acc - np.float32(kk + 1) * eta32[None, None, :]).reshape(b - a, L * E)
+    return out
+
+
+def same_events(ev: Events, nu: float, shape: Optional[np.ndarray] = None, lam: np.ndarray = LAM, eta: np.ndarray = ETA,
+                draws: int = MC_DRAWS, seed: int = MC_SEED) -> Dict:
+    """
+    同じ事象で事前分布を決めて、同じ事象で測る（前向きではないので「当たるか」には使えない。過去と測る期間の違いを
+    取り除いて、型の置き方から来るずれだけを見る）。shape を渡すと、k 本目の足の幅を e^η × shape[k] と置く
+    （正規の型だけ。幅の違う足の和は、正規なら幅が 2乗の和の平方根になる。t 分布には式が無い）。
+    """
+    u = ev.u
+    counts = tuple(j for j in STEPS if j > 0) + (u.shape[1],)
+    if shape is None:
+        ll = loglik(u, nu, lam, eta, counts=counts)
+        form = np.ones(u.shape[1])
+    else:
+        if not np.isinf(nu):
+            raise ValueError("形を入れられるのは正規の型だけ（幅の違う t 分布の和には式が無い）")
+        form = np.asarray(shape, dtype=float)
+        ll = loglik_shaped(u, form, lam, eta, counts=counts)
+    theta, marg, it = fit_prior(ll[u.shape[1]], lam, eta)
+    w = prior_weights(theta, lam, eta)
+    lam_g, eta_g = grid_axes(lam, eta)
+    scale_g = np.exp(eta_g)
+    cdf = SumCdf(draws=draws, seed=seed)
+    Y, _ = outcomes(ev)
+    month = months(ev.tau)
+    cells = []
+    for ji, j in enumerate(STEPS):
+        post = w if j == 0 else posterior(w, ll[j])
+        for ci, (a, x) in enumerate(CELLS):
+            adj = float(np.sqrt(np.mean(form[j:j + a] ** 2)))            # 予測する a 本ぶんの幅の形
+            p = predict(post, ev.s, nu, a, x, cdf, lam_g, scale_g * adj)
+            y = Y[ji, ci].astype(float)
+            gap, se = clustered_mean(p - y, month)
+            cells.append({"step": j, "ahead": a, "drop": x, "pred": float(p.mean()), "freq": float(y.mean()), "gap": gap,
+                          "gap_se": se, "brier": float(((p - y) ** 2).mean()), "auc": auc(p, y)})
+    return {"nu": float(nu), "name": nu_name(nu), "shaped": shape is not None, "n": len(ev),
+            "theta": [float(v) for v in theta], "marg": marg, "em": int(it), "cells": cells}
+
+
+def hold_by_prob(ev: Events, plan: List[Dict], lam: np.ndarray = LAM, eta: np.ndarray = ETA, draws: int = MC_DRAWS,
+                 seed: int = MC_SEED) -> Dict[int, Dict]:
+    """
+    下落確率で分けても、平均の伸びに差は無いか（判定3 は到達日の時点だけなので、5本後・10本後に更新した確率でも見る）。
+    決める時点ごとに、測る事象を「KEY のマスの下落確率（正規の型・前向き。事前分布は過去だけで決める）」で3等分し
+    （区切りは測る事象の全部の3等分）、上（確率が高い）と下を、判定3 と同じ物差し（a・b。2SE）で比べる。
+    正規の型を使うのは速さのため（下落の線が 5%・10% のマスでは、t 分布の型とほぼ同じ並びになる）。
+    """
+    pred = run_models(ev, plan, nus=(float("inf"),), lam=lam, eta=eta, draws=draws, seed=seed)["pred"][0]
+    Y, R = outcomes(ev)
+    rows = np.sort(np.concatenate([sp["eval"] for sp in plan]))
+    mo = months(ev.tau)[rows]
+    ki, ni = CELLS.index(KEY), AHEAD.index(KEY[0])
+    out: Dict[int, Dict] = {}
+    for ji, j in enumerate(STEPS):
+        p = pred[ji, ki, rows].astype(float)
+        lo, hi = np.quantile(p, [1.0 / 3.0, 2.0 / 3.0])
+        tier = np.where(p <= lo, 0, np.where(p > hi, 2, 1))
+        h = judge_hold(tier, Y[ji, ki, rows], R[ji, ni, rows], mo)
+        h["tiers"] = [hold_table(R[ji][:, rows[tier == t]], mo[tier == t]) for t in (0, 1, 2)]
+        h["pred"] = [float(p[tier == t].mean()) for t in (0, 1, 2)]
+        out[j] = h
+    return out
+
+
+def gap_summary(cells: Sequence[Dict]) -> Dict[int, Dict[str, float]]:
+    """決める時点ごとの、下落の線が 5%・10% のマスの「予測の平均 − 実際の頻度」の最小・最大・平均。"""
+    out = {}
+    for j in sorted({c["step"] for c in cells}):
+        g = np.array([c["gap"] for c in cells if c["step"] == j and c["drop"] > 0])
+        out[j] = {"min": float(g.min()), "max": float(g.max()), "mean": float(g.mean())}
+    return out
+
+
+def after(ev: Events, plan: List[Dict], lam: np.ndarray = LAM, eta: np.ndarray = ETA, draws: int = MC_DRAWS,
+          seed: int = MC_SEED, nus: Sequence[float] = AFTER_NUS, note: Callable[[str], None] = _quiet) -> Dict:
+    """結果を見た後に足した集計の一式（判定に使わない。集計だけを返す）。"""
+    res: Dict = {"n_events": len(ev), "width_by_bar": width_by_bar(ev), "width_by_tier": width_by_tier(ev),
+                 "direction": direction_after(ev), "by_year": by_year(ev), "base_gap": base_gap(ev, plan)}
+    note("到達後の日足の大きさ・向き・年ごと・基準のずれを数えた")
+    res["hold_by_prob"] = hold_by_prob(ev, plan, lam, eta, draws, seed)
+    note("下落確率（正規の型・前向き）の3等分で、上と下を比べた")
+    shape = width_shape(ev.u)
+    smooth, coef = smooth_shape(shape)
+    res["shape"] = {"by_bar": [float(v) for v in shape], "smooth": [float(v) for v in smooth], "coef": coef}
+    res["same_events"] = []
+    for nu in nus:
+        res["same_events"].append({"form": "flat", **same_events(ev, float(nu), None, lam, eta, draws, seed)})
+        note(f"同じ事象で決めて同じ事象で測った: 自由度 {nu_name(nu)}（形を入れない）")
+    for name, form in (("by_bar", shape), ("smooth", smooth)):
+        res["same_events"].append({"form": name, **same_events(ev, float("inf"), form, lam, eta, draws, seed)})
+        note(f"同じ事象で決めて同じ事象で測った: 正規・到達後の本数ごとの幅の形を入れる（{'本数ごと' if name == 'by_bar' else 'なめらかな形'}）")
+    return res
+
+
+def report_after(res: Dict) -> None:
+    """結果を見た後に足した集計の表示（集計だけ）。"""
+    log(f"\n■ 結果を見た後に足した集計（判定に使わない。事象の全部 {res['n_events']:,}件）")
+    log("  到達後の日足の大きさ（四分位の幅 ÷ 2。ŝ = 到達前 60本の同じ物差し）")
+    for r in res["width_by_bar"]:
+        name = f"{r['first']}本目" if r["first"] == r["last"] else f"{r['first']}〜{r['last']}本目"
+        log(f"     {name}: ŝ の {r['over_s']:.2f}倍（値動きそのものでは {r['pct'] * 100:.2f}%）")
+    log("  ŝ の3等分ごと（事象の全部の3等分。到達後の幅が ŝ に比例するなら、倍率は3つとも同じ）")
+    for r in res["width_by_tier"]:
+        log(f"     {('下（穏やか）', '中', '上（荒い）')[r['tier']]}: {r['n']:,}件・ŝ の中央値 {r['s_median'] * 100:.2f}%・" + "・".join(
+            f"{b['first']}〜{b['last']}本目 {b['over_s']:.2f}倍（{b['pct'] * 100:.2f}%）" for b in r["bands"]))
+    d = res["direction"]
+    log(f"  向き: 最初の {d['head']}本で下げた事象 {d['n_down']:,}件・下げなかった事象 {d['n_up']:,}件")
+    for s in d["spans"]:
+        log(f"     次の {s['ahead']}本で下げた割合: 下げた事象 {_pct(s['fall_after_down'])}・下げなかった事象 {_pct(s['fall_after_up'])}"
+            f"（次の {s['ahead']}本の平均 {_ret(s['mean_after_down'])}・{_ret(s['mean_after_up'])}）")
+    log(f"     最初の {d['head']}本と次の {d['spans'][0]['ahead']}本の値動きの順位の相関: {d['rank_corr']:+.3f}")
+    log(f"  下落確率（正規の型・前向き。{KEY[0]}本後に {_drop_name(KEY[1])}）で測る事象を3等分したときの、上（確率が高い）と下"
+        f"（判定3 と同じ物差し。判定3 そのものは到達日の時点・ŝ の3等分）")
+    for j, h in res["hold_by_prob"].items():
+        fa, fb = h["freq"], h["mean"]
+        log(f"     {_step_name(j)}: 予測の平均 下 {_pct(h['pred'][0])}・中 {_pct(h['pred'][1])}・上 {_pct(h['pred'][2])}")
+        log(f"        a 下落の頻度: 上 {_pct(fa['m1'])}（{fa['n1']:,}件）・下 {_pct(fa['m0'])}（{fa['n0']:,}件）・差 {_pt(fa['diff'])}"
+            f"（SE {fa['se'] * 100:.1f}pt）→ {_mark(h['a'])}")
+        log(f"        b {KEY[0]}本後までの平均: 上 {_ret(fb['m1'])}・下 {_ret(fb['m0'])}・差 {_pt(fb['diff'], 2)}（SE {fb['se'] * 100:.2f}pt）"
+            f"→ {_mark(h['b'])}" + ("（逆向きに 2SE 超）" if h["b_rev"] else "") + f"  → {h['reading']}")
+        log("        " + "・".join(
+            f"{name}: 中央値 {_ret(t[AHEAD.index(KEY[0])].get('median', np.nan))}・+10%以上 {_pct(t[AHEAD.index(KEY[0])].get('up10', np.nan))}"
+            for name, t in zip(("下", "中", "上"), h["tiers"])))
+    log(f"  到達日の年ごと（下落 = {KEY[0]}本後に {_drop_name(KEY[1])}。到達日から）")
+    for r in res["by_year"]:
+        log(f"     {r['year']}年: {r['n']:>5,}件・下落の頻度 {_pct(r['freq'])}・{KEY[0]}本後までの平均 {_ret(r['mean'])}・"
+            f"到達後 {POST}本の日足の大きさ ŝ の {r['over_s']:.2f}倍・ŝ の中央値 {r['s_median'] * 100:.2f}%")
+    g = res["base_gap"]
+    gaps = np.array([c["gap"] for c in g["cells"]])
+    zs = np.array([c["gap"] / c["gap_se"] if c["gap_se"] else np.nan for c in g["cells"]])
+    log(f"  基準（過去の頻度）− 実際の頻度（前向きの期間。27マス）: {_pt(gaps.min())}〜{_pt(gaps.max())}・差 ÷ SE は "
+        f"{np.nanmin(zs):+.1f}〜{np.nanmax(zs):+.1f}・判定1 の ① を基準そのものに当てはめると外れるマス {g['bad']}/27")
+    log("     " + f"{KEY[0]}本後に {_drop_name(KEY[1])} のマスで、基準のほうが高かった期間: " + "・".join(
+        f"{_step_name(j)} {g['higher'][j]}/{g['periods']}（期間ごとの差 {_pt(g['period_gap'][j][0])}〜{_pt(g['period_gap'][j][1])}）"
+        for j in g["higher"]))
+    sh = res["shape"]
+    log("  到達後 k 本目の日足の大きさの形（30本の平均 = 1）")
+    log("     本数ごと: " + " ".join(f"{v:.2f}" for v in sh["by_bar"]))
+    log(f"     なめらかな形 {sh['coef']['a']:.3f} + {sh['coef']['b']:.3f} × exp(−k ÷ {sh['coef']['c']:g}): "
+        + " ".join(f"{v:.2f}" for v in sh["smooth"]))
+    log("  同じ事象で事前分布を決めて、同じ事象で測る（前向きではない。「予測の平均 − 実際の頻度」。下落の線が 5%・10% の 6マスの 最小〜最大（平均））")
+    for r in res["same_events"]:
+        name = f"{'正規' if r['nu'] is None or np.isinf(r['nu']) else 't 分布（自由度 ' + r['name'] + '）'}・" + {
+            "flat": "形を入れない", "by_bar": "形を入れる（本数ごと）", "smooth": "形を入れる（なめらかな形）"}[r["form"]]
+        s = gap_summary(r["cells"])
+        log(f"     {name}: " + "・".join(
+            f"{_step_name(j)} {_pt(s[j]['min'])}〜{_pt(s[j]['max'])}（{_pt(s[j]['mean'], 2)}）" for j in s)
+            + f"・周辺対数尤度 {r['marg']:.3f}")
+        for j in s:
+            cs = [c for c in r["cells"] if c["step"] == j]
+            log(f"        {_step_name(j)}: " + "  ".join(
+                f"{c['ahead']}本・{_drop_name(c['drop'])} {_pt(c['gap'])}" for c in cs)
+                + f"  ／ Brier（9マスの平均）{np.mean([c['brier'] for c in cs]):.5f}・AUC（6マスの平均）"
+                  f"{np.mean([c['auc'] for c in cs if c['drop'] > 0]):.3f}")
+
+
 # --------------------------------------------------------------------------- 入口
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -1352,6 +1675,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--selfcheck", action="store_true", help="物差しの確かめ（作りものの世界。実データは読まない）")
     ap.add_argument("--ruler", type=int, default=0, metavar="N",
                     help="物差しの確かめ（判定1 の線）: 合っている型を N 回ずつ回し、偶然で外れる回数を数える（実データは読まない）")
+    ap.add_argument("--after", action="store_true",
+                    help="結果を見た後に足した集計だけ（判定に使わない。到達後の日足の大きさの形と、同じ事象で決めて測る確かめ）")
     ap.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1), help="自由度ごとの計算を分ける数")
     ap.add_argument("--out", default=None, help="集計の書き出し先（既定は data-dir の e136.json）")
     args = ap.parse_args(argv)
@@ -1390,6 +1715,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise SystemExit("作り直した候補が本番の out-of-fold と合わない。先に原因を調べる")
     if args.check_only:
         log("\n  （確かめだけ。到達後の値動きは集計していない）")
+        return 0
+    if args.after:
+        del panel
+        res = after(ev, plan, note=stamp)
+        report_after(res)
+        write(res, "_after")
         return 0
 
     days = np.sort(panel["Date"].unique()).astype("datetime64[ns]")
