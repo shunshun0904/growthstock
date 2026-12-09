@@ -138,7 +138,8 @@ python3 scripts/backfill_supply_demand.py \
 作り方・集計・読むときの注意は [`docs/CLUSTER_MAP.md`](docs/CLUSTER_MAP.md)、経緯は
 [`docs/MODEL_ADOPTION_RULES.md`](docs/MODEL_ADOPTION_RULES.md) §106。予測モデルの候補に限って地図の使い方を前向きに測った結果
 （実験134。候補を眺めるときの「振れ幅の大きい場所」の印としては裏付けあり、購入条件を通った行を絞る・見送る・分散する使い方は
-裏付けなし）は同 §107 と `docs/CLUSTER_MAP.md` §9。
+裏付けなし）は同 §107 と `docs/CLUSTER_MAP.md` §9。持っている間の地図の上の位置を売りの合図にする使い方（実験135）も
+裏付けなし（同 §108 と `docs/CLUSTER_MAP.md` §10）。
 
 ---
 
