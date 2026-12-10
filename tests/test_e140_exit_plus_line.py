@@ -348,18 +348,23 @@ class TestRules(unittest.TestCase):
         self.assertEqual(list(score), ["gain"])
 
     def test_rule_shape_by_hand(self):
-        tables, _ = M.rule_tables(self.T, self.plan, self.scene, self.rows, self.pred, self.lines)
+        tables, score = M.rule_tables(self.T, self.plan, self.scene, self.rows, self.pred, self.lines)
         rows = self.rows & (self.T.period != "")
-        s = M.rule_shape(self.T, rows, self.scene, tables["m25"])
+        s = M.rule_shape(self.T, rows, self.scene, tables["m25"], score["model"])
         self.assertEqual((s["rows"], s["with_scene"], s["scenes"], s["flagged"], s["sold"]), (4, 4, 5, 2, 1))
         self.assertAlmostEqual(s["share"], 25.0)
         self.assertAlmostEqual(s["day"], 1.0)
         self.assertAlmostEqual(s["gain"], 2.0, places=9)
+        self.assertAlmostEqual(s["pred"], 1.0, places=9)                # 売る場面（行0 の 1日目）の下落期待値
+        self.assertTrue(np.isnan(M.rule_shape(self.T, rows, self.scene, tables["m25"])["pred"]))
+        half = M.rule_shape(self.T, rows, self.scene, tables["m50"], score["model"])
+        self.assertAlmostEqual(half["pred"], (1.0 + 0.0 + 1.0) / 3, places=9)   # 行0 の 1日目・行1・行4
         self.assertEqual(s["bands"], [0, 1, 0, 0, 0])
         self.assertEqual(s["days"], [1, 0, 0, 0])
         self.assertEqual(s["periods"], {"A": {"rows": 2, "sold": 1}, "B": {"rows": 2, "sold": 0}})
-        s = M.rule_shape(self.T, rows, self.scene, tables["g25"])
+        s = M.rule_shape(self.T, rows, self.scene, tables["g25"], score["model"])
         self.assertEqual((s["sold"], s["flagged"]), (2, 2))
+        self.assertAlmostEqual(s["pred"], 3.0, places=9)                # 行3 の場面には型の予測が無いので、行0 の 3日目だけ
         self.assertAlmostEqual(s["day"], 2.0)                           # 行0 は 3日目・行3 は 1日目
         self.assertEqual(s["bands"], [0, 0, 1, 1, 0])                   # +3〜5%（行3 の 3%）と +5〜8%（行0 の 6%）
         none = M.rule_shape(self.T, rows, self.scene, np.zeros_like(self.scene))
@@ -694,6 +699,7 @@ class TestRunAndReport(unittest.TestCase):
             M.report_lines(lines)
         text = buf.getvalue()
         self.assertIn("売る線", text)
+        self.assertIn("型の下落期待値の平均", text)
         self.assertNotIn("売った損益", text)
         self.assertNotIn("待った損益", text)
 
@@ -822,7 +828,7 @@ class TestRunAndReport(unittest.TestCase):
             M.report(res)
         text = buf.getvalue()
         for word in ("■ 1. 場面と売る線", "■ 2. 型を使わない数", "■ 3. 型の予測と実際", "■ 4. 規則ごとの 1取引あたり", "■ 5. 枠の模擬",
-                     "■ 判定", "判定A", "判定B", "【主】", "上乗せの読み"):
+                     "■ 判定", "判定A", "判定B", "【主】", "上乗せの読み", "型が見込む"):
             self.assertIn(word, text)
         dump = json.dumps(E134._plain(res), ensure_ascii=False)
         for blob in (text, dump):
@@ -832,7 +838,7 @@ class TestRunAndReport(unittest.TestCase):
 
     def test_brief(self):
         b = M.brief(result())
-        for k in ("A", "B", "sold", "share", "mean", "se", "z", "p_scene", "p_trade", "gap_gain", "gap_gain_z", "gap_noup",
+        for k in ("A", "B", "sold", "share", "mean", "se", "z", "p_scene", "p_trade", "pred", "day", "gain", "gap_gain", "gap_gain_z", "gap_noup",
                   "gap_noup_z", "all_mean", "fit_bad", "net_pred", "net_real", "band_bad", "within_z", "update", "B_mean", "B_se"):
             self.assertIn(k, b)
 

@@ -61,8 +61,10 @@
     +8〜10% +1.19pt）。型の線が高い含み益の場面を選ぶなら、判定A の正の結果は、同じデータでのなぞり直しにすぎない。
     売った場面の含み益の帯の内訳と、帯ごとの「売った損益 − 待った損益」を必ず並べる。新しいのは +0〜3% の場面と、
     帯をまたいだ線
-  - 判定B は、本番の買い方では買える取引が 70件ほどで、見つけられるのは月 ±1.2pt 前後より大きい差だけ（実験139）。
-    「どちらとも言えない」は「差が無い」ではない
+  - 判定B は、本番の買い方では買える取引が 70件ほどで、見つけられるのは月 ±0.8〜0.9pt 前後より大きい差だけ
+    （物差しの確かめ。§113-0）。「どちらとも言えない」は「差が無い」ではない
+  - 判定A が「使えない」は「効き目が無い」ではない。型のとおりの作りものの世界でも、型が見込む効き目（+0.4〜1.5pt）は
+    標準誤差の 2倍（+1.2〜1.8pt）に届かない（判定の出方の確かめ。§113-0）
   - 線の高さ（1割・半分・正なら売る）・一律・ほかの買い方の形は参考。2SE を超えても判定は変えない（並べる数が多いので、
     どれかは偶然で超えやすい）
   - 前向きの期間で主の規則が売る割合が、決めた高さ（25%）から 10ポイントを超えてずれたら（15% 未満・35% 超）、
@@ -423,10 +425,11 @@ def rule_tables(T: E8.Trades, plan: List[Dict], scene: np.ndarray, rows: np.ndar
     return out, score
 
 
-def rule_shape(T: E8.Trades, rows: np.ndarray, scene: np.ndarray, sell: np.ndarray) -> Dict:
+def rule_shape(T: E8.Trades, rows: np.ndarray, scene: np.ndarray, sell: np.ndarray, down: Optional[np.ndarray] = None) -> Dict:
     """
     規則の姿（成績は使わない）。rows の取引のうち売る取引の数・割合、「売る」の場面の数、売る日・売る場面の含み益の平均、
-    売る場面の含み益の帯・日の帯の内訳、期間ごとの数。
+    売る場面の含み益の帯・日の帯の内訳、期間ごとの数。down（型の下落期待値の表）を渡せば、pred = 売る場面（取引ごとに、
+    最初に「売る」になった場面）の下落期待値の平均 = 型が見込む「売った損益 − 待った損益」。
     """
     idx = np.flatnonzero(np.asarray(rows, dtype=bool))
     sc = np.asarray(scene, dtype=bool)[idx]
@@ -437,9 +440,13 @@ def rule_shape(T: E8.Trades, rows: np.ndarray, scene: np.ndarray, sell: np.ndarr
     period = T.period[idx]
     nan = float("nan")
     some = bool(sold.any())
+    pred = nan
+    if down is not None and some:
+        dv = np.asarray(down, dtype=float)[idx][np.flatnonzero(sold), ks[sold] - 1]
+        pred = float(np.nanmean(dv)) if np.isfinite(dv).any() else nan
     return {"rows": int(len(idx)), "with_scene": int(sc.any(axis=1).sum()), "scenes": int(sc.sum()), "flagged": int(fl.sum()),
             "sold": int(sold.sum()), "share": float(sold.mean() * 100.0) if len(idx) else nan,
-            "day": float(ks[sold].mean()) if some else nan, "gain": float(g.mean()) if some else nan,
+            "day": float(ks[sold].mean()) if some else nan, "gain": float(g.mean()) if some else nan, "pred": pred,
             "bands": np.bincount(gain_band(g), minlength=len(GAIN_BANDS)).tolist() if some else [0] * len(GAIN_BANDS),
             "days": np.bincount(E8.band_of(ks[sold]), minlength=len(DAY_BANDS)).tolist() if some else [0] * len(DAY_BANDS),
             "periods": {p: {"rows": int((period == p).sum()), "sold": int(sold[period == p].sum())} for p in sorted(set(period))}}
@@ -780,7 +787,8 @@ def run(T: E8.Trades, plan: List[Dict], sets: Dict[str, np.ndarray], B: E9.Book,
                                    "scenes": int(scene[m].sum())} for name, m in sets.items()},
                    "judged_no_scale": int((np.asarray(B.live) & (B.pmin >= NEAR) & ~ok).sum())},
         "lines": {p: {k: v for k, v in e.items()} for p, e in lines.items()},
-        "shape": {name: {r.key: rule_shape(T, m, scene, tables[r.key]) for r in RULES} for name, m in inside.items()},
+        "shape": {name: {r.key: rule_shape(T, m, scene, tables[r.key], score["model"]) for r in RULES}
+                  for name, m in inside.items()},
     }
     if o_live is not None:
         res["shape_picks"] = {r.key: {"picks": int(len(o_live)), "with_scene": int(scene[o_live].any(axis=1).sum()),
@@ -878,7 +886,7 @@ def report_lines(res: Dict) -> None:
             mark = "【主】" if key == d["main_rule"] else ""
             log(f"    {d['rules'][key]}{mark}: {s['rows']:,}件のうち売る {s['sold']:,}件（{_pct(s['share'])}）・「売る」の場面 "
                 f"{s['flagged']:,}個（場面 {s['scenes']:,}個のうち）・売る日の平均 {_num(s['day'], 1, False)}日目・売る場面の含み益の平均 "
-                f"{_num(s['gain'])}%")
+                f"{_num(s['gain'])}%・売る場面の型の下落期待値の平均 {_num(s['pred'])}pt")
             log("        売る場面の含み益の帯: " + " / ".join(f"{band_name(a)} {n:,}件" for a, n in enumerate(s["bands"]))
                 + "・日の帯: " + " / ".join(f"{day_name(b)} {n:,}件" for b, n in enumerate(s["days"])))
             log("        期間ごとの売る割合: " + " / ".join(
@@ -993,6 +1001,8 @@ def report_rules(res: Dict) -> None:
             mark = "【主】" if key == d["main_rule"] else "（参考）"
             log(f"    ○ {d['rules'][key]}{mark}")
             log("      " + use_line(u))
+            log(f"        型が見込む「売った損益 − 待った損益」（売る場面の下落期待値の平均）{_num(res['shape'][name][key]['pred'])}pt → 実際 "
+                f"{_num(u['mean'])}pt・この件数で {d['z']:g}SE になる大きさ {_num(d['z'] * u['se'], 2, False)}pt")
             log(f"        対象の取引の全部でならすと: 1取引の平均 {_num(u['row_cur'])}% → {_num(u['row_new'])}%（差 {_num(u['row_mean'])}pt・SE "
                 f"{_num(u['row_se'], 2, False)}）・場面のある取引でならすと {_num(u['spread_mean'])}pt（SE {_num(u['spread_se'], 2, False)}）・"
                 f"−10% 以下の割合（場面のある取引）{_pct(u['loss_cur'])} → {_pct(u['loss_new'])}")
@@ -1049,6 +1059,8 @@ def report_verdict(res: Dict) -> None:
         f"b 売った損益 − 待った損益 {_num(a['mean'])}pt（SE {_num(a['se'], 2, False)}・{_num(a['z'])}SE。{d['z']:g}SE を超えて正）"
         f"{'○' if a['beyond'] else '×'} / c でたらめとの比べ p {_num(a['p_scene'], 3, False)}（場面の単位）・{_num(a['p_trade'], 3, False)}"
         f"（取引の単位）。{d['perm_p']} 以下 {'○' if a['random'] else '×'} → 「{v['A']}」")
+    log(f"    型が見込む大きさ {_num(res['shape'][d['judged']][d['main_rule']]['pred'])}pt・この件数で「{d['z']:g}SE を超えて正」になる大きさ "
+        f"{_num(d['z'] * a['se'], 2, False)}pt")
     for key, ja in ((f"{d['main_rule']}-g25", "型の上乗せ（主の規則 − 含み益だけの線）"),
                     (f"{d['main_rule']}-n25", "日足の更新の分（主の規則 − 更新なしの型の線）")):
         log(f"    {ja}: {_num(g[key]['mean'])}pt（SE {_num(g[key]['se'], 2, False)}・{_num(g[key]['z'])}SE。{d['z']:g}SE を超えて正なら"
@@ -1124,6 +1136,7 @@ def brief(res: Dict) -> Dict:
     m = res["model"][d["judged"]]
     out = {"A": res["verdict"]["A"], "B": res["verdict"].get("B", ""), "sold": a["sold"], "share": res["verdict"]["share"],
            "mean": a["mean"], "se": a["se"], "z": a["z"], "p_scene": a["p_scene"], "p_trade": a["p_trade"],
+           "pred": res["shape"][d["judged"]][d["main_rule"]]["pred"], "day": a["day"], "gain": a["gain"],
            "gap_gain": g[f"{d['main_rule']}-g25"]["mean"], "gap_gain_z": g[f"{d['main_rule']}-g25"]["z"],
            "gap_noup": g[f"{d['main_rule']}-n25"]["mean"], "gap_noup_z": g[f"{d['main_rule']}-n25"]["z"],
            "all_mean": a["all_mean"], "all_se": a["all_se"], "fit_bad": m["fit"]["bad"],
