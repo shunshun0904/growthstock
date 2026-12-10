@@ -1,10 +1,102 @@
 #!/usr/bin/env python3
 """
 実験137: 実験136 の型（+10% に届いた後の下落確率を、日足が届くたびに事後分布を更新するベイズ推定で出す）を、
-実験136 で分かった3つの外れに合わせて直すと、前向きに当たるか
+実験136 で外れた3点に合わせて直すと、前向きに当たるか
 （検証だけ。本番の売りのルール・買いの規則・モデル・画面は変えない）。
 
-（先頭の説明は、線を決めた後に書き直す。いまは部品だけ）
+経緯（docs/MODEL_ADOPTION_RULES.md §109-1・§109-2）
+  実験136 では、コーシーの型は当たらず（外れたマス 18/27）、t 分布・正規の型も判定1 を通らなかった（5/27・3/27）。
+  答えの後に示した選択肢から、運用者は「型を直して測り直す」を選んだ（2026-12-10）。実験136 の判定は変えない。
+  実験136 で外れた点（この実験の型は、これを全部見た後に作った）
+    A  更新した後に、下落確率を 2〜4pt 大きく出しすぎる（到達直後の日足は到達前の 1.6倍あり、30本かけて 1.2倍まで小さくなる）
+    B  到達日の時点で、下落確率の開きが実際より広い（穏やかだった銘柄ほど、届いた後に到達前より大きく動く）
+    C  更新した後の「安い」のマスで、過去の頻度をそのまま言う基準より悪い（最初の数本の向きは、その後の向きを教えない）
+
+回す前に決めたこと（運用者の選択 2026-12-10、AskUserQuestion。§110）
+  直す範囲      ① 到達直後の日足が大きい形、② 到達後の値動きは到達前の荒さほどには銘柄ごとに違わないこと、の2つを並べる
+  当たるの条件  27マスの判定に加えて、下落確率の高い組・中の組・低い組のそれぞれでも、予測の平均と実際の頻度が合うこと
+                （線の幅は、作りもののデータで数えてから決める）
+  向きの扱い    ③「向きは足から学ばず、幅だけを学ぶ」を3つ目の直しとして並べる。①・①＋②・①＋②＋③ の3段を別々に判定する
+
+台本を作る段で決めたこと（成績を見る前。運用者には聞いていない。§110 に同じことを書く。§110 は、線を決めた後のコミットで足す）
+
+実験136 と同じもの（実験136 の関数をそのまま呼ぶ）
+  対象（候補・事象・外す行・到達前の荒さ ŝ）、決める時点（到達日・5本後・10本後）、27マス（N = 5・10・20、X = 0・5・10%）、
+  (λ, η) の格子、自由度の候補、前向きの期間（半年。過去の事象が 500件以上）、「過去」の定義、基準（過去の頻度）、
+  標準誤差（到達日の月でまとめる）、判定1・判定2 の線
+
+型
+  到達後 k 本目の日足（÷ ŝ）を u_k ~ t_ν(λ, e^η × d_k) と置く（λ = 位置、e^η = 幅、d_k = k 本目の幅の倍率）。
+  実験136 の型は、d_k が全部 1・η の事前分布が ŝ に依らない・λ を足から学ぶ、という形
+    ① 形    d_k を、期間ごとに過去の事象の到達後 30本だけから決める。k 本目の足の四分位の幅 ÷ 30本の平均 を
+            a + b × exp(−k ÷ c) でなめらかにし、SHAPE_RANGE に収めて、平均を 1 にそろえる
+    ② 荒さ  η ~ 正規(α + β × x, ση²)、x = ln ŝ − 過去の事象の ln ŝ の平均。β = 0 なら実験136 と同じ（到達後の幅は ŝ に比例）、
+            β = −1 なら到達後の幅は ŝ に依らない。β は、ほかの数と一緒に過去の事象の周辺尤度の最大化で決める（EM 法）
+    ③ 向き  λ を足から学ばない。λ は、同じ期間・同じ自由度の ①＋② の型が決めた μλ の1点に置き、α・β・ση は λ を置いたまま
+            決め直す。足が届いて変わるのは、幅 η の事後分布だけ
+  下落確率  P = Σ_格子 事後 × F((ln(1 − X) ÷ ŝ − N λ) ÷ e^η)。F は、決める時点の次の足から N本ぶんの形を掛けた標準の t_ν の
+            和の分布。正規は幅が √(Σ d²) 倍、コーシーは Σ d 倍（どちらも式）。そのほかは、乱数 100万回ぶんに形を掛けて足した表
+  更新なし  同じ時点で、事前分布のまま（到達後の足を使わない）、同じ先の足の形で出した確率
+  型 = 族 × 直し。族は t 分布（ν を、過去の事象の周辺尤度が一番高いものに期間ごと・直しごとに決める）と正規（ν = ∞）
+      判定する型（6本）  ①・①＋②・①＋②＋③ の3段 × t 分布・正規
+      参考の型（7本）    実験136 の型（直しなし。実験136 の数がそのまま出ることの確かめ）・② だけ・③ だけ（t 分布・正規）、
+                         ① を本数ごとの値のまま入れた型（なめらかにしない。正規だけ）
+
+判定（どれも前向きの期間の事象で。型ごと）
+  判定1「27マスで当たるか」（実験136 と同じ）
+      ① 予測の平均 − 実際の頻度 の絶対値が、max(3.5SE, 2ポイント) 以内
+      ② Brier が、基準より 3.5SE を超えて悪くない
+  判定4「組ごとにも当たるか」（運用者の選択で足した。番号は実験136 の判定1〜3 に続けた）
+      「10本後に 5%以上安い」の確率で、測る事象を決める時点ごとに3等分する（区切りは、その時点の測る事象の全部の予測の
+      3等分の点）。9つの組（決める時点 3 × 組 3）の全部で、予測の平均 − 実際の頻度 の絶対値が max(Z_GROUP × SE, 2ポイント) 以内。
+      線 Z_GROUP は、作りものの世界で「合っている型が偶然で外れる回数」を数えて決める（--ruler。実データは読まない。
+      いまの値は仮。線の確かめの2つ目の世界がまだ終わっていない）
+  「当たる」= 判定1 と判定4 の両方を通る
+  判定2「更新は効くか」（実験136 と同じ。5本後・10本後のどちらでも、Brier の差が 2SE を超えて負なら「効く」）
+  判定3「持ち続けるかの判断の材料になるか」（t 分布・①＋②＋③ の型。決める時点ごと）
+      型の下落確率（10本後に 5%以上安い）で測る事象を3等分し（区切りは判定4 と同じ）、上（確率が高い組）と下を比べる。
+        a  「10本後に 5%以上安い」の頻度が、上のほうが 2SE を超えて高い
+        b  10本後までの値動きの平均が、上のほうが 2SE を超えて低い
+      「材料になる」と書くのは、5本後と 10本後の両方で a と b がそろったときだけ。片方の時点だけなら「片方の時点だけ」と書く
+
+先に決めた読み方
+  - 6本の型は別々に判定する。答えは「3段のそれぞれで、t 分布・正規が当たるか」の表で出す。段ごとに、両方が当たる →「当たる」、
+    片方だけ →「片方の族だけ（線の近く）」、どちらも外れる →「当たらない」
+  - 一番少ない直しで当たる段を「要る直し」と読む。3段とも当たらなければ「直しても当たらない」
+  - 「当たる」になっても、独立の確かめではない。型は実験136 の結果を全部見た後に、同じ事象に合わせて作った。下落確率を数字として
+    使うなら、これから先の事象で同じ判定をもう一度通ることを確かめてから
+  - 参考の「実験136 の型」が実験136 の数と同じにならなければ、結果を読む前に原因を調べる
+  - 判定4 を通っても、開きの傾き（参考）が 1 から Z_SPREAD × SE を超えて離れている時点があれば「組の平均は線に収まるが、
+    開きは合っていない」と書く（線 Z_SPREAD も、作りものの世界で数えて決める。いまの値は仮）
+
+参考（判定に使わない）
+  - 決める時点ごとの「予測の平均 − 実際の頻度」と AUC（13本の型の全部）、線を変えたときの外れたマス・組の数
+  - 開きの合い方（結果を「切片 + 傾き × logit(予測)」のロジスティック回帰に当てたときの傾き。1 なら合う）
+  - 予測の確率で5つに分けたときの予測と実際、期間ごとの予測の平均と実際の頻度（時期による動き）
+  - 期間ごとの形・荒さの傾き β・位置 μλ・t 分布の型が選んだ自由度・自由度ごとの周辺対数尤度
+  - 判定3 の組ごとの、持ち続けたときの値動きの表
+
+確かめ（本番の成績を見る前に回す。どれも、実際の事象の到達後の値動きは集計しない）
+  --check-only  候補・事象・前向きの期間の件数（実験136 と同じ関数を呼ぶので、同じ件数になるはず）
+  --ruler N     物差しの確かめ（判定4 の線）。実データに近い作りものの世界（事象が互いに無関係な世界と、同じ月の事象が一緒に動く
+                世界）を N 回ずつ作り、合っている型（①＋②）が偶然で外れる回数と、荒さの傾きを欠く型（①）が外れる回数
+                （見つける力）を、線の候補ごとに数える
+  --selfcheck   物差しの確かめ（判定の出方）。型の分かっている 5つの世界で同じ一式を回し、要る直しを欠く型が外れ、
+                直した型が当たるかを見る
+
+読むときの注意（回す前から分かっていること）
+  - 実験136 の注意はそのまま当てはまる（「到達日の終値から持ち続ける」は今の売り方には無い仮の話・対象は候補の全部・
+    売買の費用と税は入れていない）
+  - 判定する型は 6本ある。同じ事象を見ているので 6回の独立な試しではないが、1本だけが線の近くで通る・外れることは偶然でも起きる
+  - 判定4 の区切りは、測る事象の全部の予測から決める（区切りそのものは後から分かる数）。見るのは 3つの組の平均まで
+  - 下落の起きやすさは時期で大きく変わる（実験136）。3つの直しのどれも、ここは直さない
+
+公開ログには集計だけ（件数・平均・割合）。銘柄・日付ごとの値は出さない。
+
+    exp=e137_shape_after_reach.py --check-only   # 候補と事象の件数だけ（到達後の値動きは集計しない）
+    exp=e137_shape_after_reach.py --ruler 48     # 物差しの確かめ（判定4 の線。作りものの世界）
+    exp=e137_shape_after_reach.py --selfcheck    # 物差しの確かめ（判定の出方。作りものの世界）
+    exp=e137_shape_after_reach.py                # 全部
 """
 from __future__ import annotations
 
@@ -39,10 +131,13 @@ BETA: Tuple[float, float] = (-1.5, 1.5)
 WEIGHT_FLOOR = 1e-9
 #: 事前分布の5つの数（μλ, σλ, α, β, ση）の出発点
 THETA0: Tuple[float, float, float, float, float] = (E.THETA0[0], E.THETA0[1], E.THETA0[2], 0.0, E.THETA0[3])
-#: 判定4（組ごとにも当たるか）: 予測の確率で分ける組の数・線の候補・決めた線
+#: 判定4（組ごとにも当たるか）: 予測の確率で分ける組の数・線の候補・線
+#: （Z_GROUP・Z_SPREAD は、まだ仮の値。線の確かめ（--ruler 48）が終わってから決める。実データはそれまで回さない）
 GROUPS = 3
 GROUP_LINES: Tuple[float, ...] = (2.5, 3.0, 3.5, 4.0)
 Z_GROUP = 3.0
+#: 開きの傾き（参考）の読み方の線: 傾きが 1 からこの倍数の SE を超えて離れた時点があれば「開きは合っていない」と書く
+Z_SPREAD = 2.5
 #: 物差しの確かめ・テストで使う、実データに近い作りものの世界の数（実験136 の結果から。§109-1）
 WORLD = {"mu_lam": -0.04, "sd_lam": 0.08, "mu_eta": 0.55, "sd_eta": 0.47, "s_median": 0.0128, "sd_log_s": 0.48}
 WORLD_SHAPE: Tuple[float, float, float] = (0.948, 0.346, 5.0)      # a + b × exp(−k ÷ c)
@@ -564,6 +659,41 @@ def judge_arm(pred: np.ndarray, noup: np.ndarray, Y: np.ndarray, R: np.ndarray, 
             "reliability": {j: E.reliability(pred[ji, ki, rows], Y[ji, ki, rows]) for ji, j in enumerate(STEPS)}}
 
 
+# --------------------------------------------------------------------------- 先に決めた読み方（§110）と、参考の表
+
+def level_reading(t_hit: bool, normal_hit: bool) -> str:
+    """段（直しの組み合わせ）ごとの読み方: t 分布・正規の両方が当たる →「当たる」、片方だけ →「片方の族だけ（線の近く）」。"""
+    if t_hit and normal_hit:
+        return "当たる"
+    if t_hit or normal_hit:
+        return "片方の族だけ（線の近く）"
+    return "当たらない"
+
+
+def hold_reading(hold: Dict[int, Dict]) -> str:
+    """
+    判定3 の全体の読み方: 更新後の時点（5本後・10本後）の全部で a と b がそろったときだけ「材料になる」。
+    そろった時点が一部だけなら「片方の時点だけ」。到達日は数えない（実験136 の判定3 とほぼ同じ問いの確かめ直し）。
+    """
+    both = [bool(h["a"] and h["b"]) for j, h in hold.items() if int(j) > 0]
+    if both and all(both):
+        return "材料になる"
+    if any(both):
+        return "片方の時点だけ（3回見ているので、偶然の見込みがある）"
+    return "材料にならない"
+
+
+def spread_off(slopes: Dict[int, Dict]) -> List[int]:
+    """開きの傾き（参考）が 1 から Z_SPREAD × SE を超えて離れている時点。"""
+    return [int(j) for j, s in slopes.items() if np.isfinite(s["se"]) and abs(s["slope"] - 1.0) > Z_SPREAD * s["se"]]
+
+
+def period_cells(p: np.ndarray, y: np.ndarray, b: np.ndarray, plan: List[Dict]) -> List[Dict]:
+    """期間ごとの件数・予測の平均・実際の頻度・基準（参考。時期による動きを見る）。p・y・b は、事象の行に沿った1マスぶん。"""
+    return [{"period": sp["period"], "n": int(len(sp["eval"])), "pred": float(np.mean(p[sp["eval"]])),
+             "freq": float(np.mean(y[sp["eval"]])), "base": float(np.mean(b[sp["eval"]]))} for sp in plan]
+
+
 # --------------------------------------------------------------------------- 一通り
 
 def run(ev: E.Events, plan: Optional[List[Dict]] = None, nus: Sequence[float] = NUS, lam: np.ndarray = LAM,
@@ -586,14 +716,24 @@ def run(ev: E.Events, plan: Optional[List[Dict]] = None, nus: Sequence[float] = 
         "settings": {"steps": list(STEPS), "ahead": list(AHEAD), "drops": list(DROPS), "post": POST,
                      "nus": [float(v) for v in nus], "lam": [float(lam[0]), float(lam[-1]), len(lam)],
                      "eta": [float(eta[0]), float(eta[-1]), len(eta)], "min_past": MIN_PAST, "z": Z, "z_cells": Z_CELLS,
-                     "z_group": Z_GROUP, "groups": GROUPS, "tol": TOL, "key": list(KEY), "draws": draws, "seed": seed,
+                     "z_group": Z_GROUP, "z_spread": Z_SPREAD, "groups": GROUPS, "tol": TOL, "key": list(KEY), "draws": draws, "seed": seed,
                      "shape_range": list(SHAPE_RANGE), "beta": list(BETA)},
         "arms": {}, "picked_nu": {k: [float(v) for v in vs] for k, vs in picked.items()},
     }
+    ki = CELLS.index(KEY)
     for (family, k), a in arms.items():
         out = judge_arm(a["pred"], a["noup"], Y, R, base, rows, mo)
         out.update(family=family, variant=k, judged=VARIANT[k].judged, name=arm_name(family, k))
+        out["by_period"] = {j: period_cells(a["pred"][ji, ki], Y[ji, ki], base[ji, ki], plan) for ji, j in enumerate(STEPS)}
         res["arms"][f"{family}:{k}"] = out
+    res["levels"] = {}
+    for k in JUDGED:
+        hits = {f: res["arms"][f"{f}:{k}"]["hit"] for f in FAMILIES if f"{f}:{k}" in res["arms"]}
+        if len(hits) == len(FAMILIES):
+            res["levels"][k] = {**hits, "reading": level_reading(hits["t"], hits["normal"])}
+    hold_key = f"{HOLD_ARM[0]}:{HOLD_ARM[1]}"
+    if hold_key in res["arms"]:
+        res["hold"] = {"arm": hold_key, "reading": hold_reading(res["arms"][hold_key]["hold"])}
     res["shape"] = [{"period": sp["period"], **{c: float(sh["coef"][c]) for c in ("a", "b", "c")},
                      "clipped": bool(sh["clipped"]),
                      "at": {str(i): float(sh["smooth"][i - 1]) for i in (1, 2, 3, 5, 10, 20, 30) if i <= len(sh["smooth"])}}
@@ -611,7 +751,7 @@ def run(ev: E.Events, plan: Optional[List[Dict]] = None, nus: Sequence[float] = 
             res["theta"][f"{family}:{k}"] = {"last": [float(v) for v in th[-1]],
                                              "beta": [float(v) for v in th[:, 3]],
                                              "mu_lam": [float(v) for v in th[:, 0]],
-                                             "em_max": int(models["iters"][k].max())}
+                                             "em_max": int(models["iters"][k][vi, np.arange(len(plan))].max())}
     res["by_nu"] = {k: [{"nu": nu, "marg": float(models["marg"][k][vi].mean())} for vi, nu in enumerate(models["nu_of"][k])]
                     for k in models["nu_of"] if not VARIANT[k].normal_only}
     return res
@@ -623,6 +763,10 @@ def _step(j: int) -> str:
     return E._step_name(j)
 
 
+def _tier_name(t: int) -> str:
+    return ("低い", "中の", "高い")[t] if GROUPS == 3 else str(t)
+
+
 def report(res: Dict) -> None:
     """集計の表示（集計だけ。銘柄・日付ごとの値は出さない）。"""
     arms = res["arms"]
@@ -631,13 +775,12 @@ def report(res: Dict) -> None:
     log("  型 | 判定1 外れたマス（① ずれ・② Brier）・一番大きなずれ | 判定4 外れた組・一番大きなずれ | 当たるか | 判定2 更新")
     order = [f"{f}:{k}" for k in [v.key for v in VARIANTS] for f in FAMILIES if f"{f}:{k}" in arms]
     for name in order:
-        a = arms[name]
-        f, g, u = a["fit"], a["group"], a["update"]
-        eff = "・".join(f"{j}本後 {e['diff'] / e['se'] if e['se'] else float('nan'):+.1f}SE" for j, e in u["effects"].items())
-        tag = "" if a["judged"] else "（参考）"
-        log(f"  {a['name']}{tag} | {f['bad']}/{f['n_cells']}（① {f['bad_gap']}・② {f['bad_brier']}）・{f['worst_gap'] * 100:.1f}pt"
-            f" | {g['bad']}/{g['n_cells']}・{g['worst_gap'] * 100:.1f}pt | {'当たる' if a['hit'] else '当たらない'}"
-            f" | {u['reading']}（{eff}）")
+        log("  " + arm_line(arms[name]))
+    if res.get("levels"):
+        log("\n■ 段ごとの読み方（先に決めた。t 分布・正規の両方が当たる →「当たる」、片方だけ →「片方の族だけ（線の近く）」）")
+        for k, lv in res["levels"].items():
+            log(f"  {VARIANT[k].ja}: t 分布 {'当たる' if lv['t'] else '当たらない'}・正規 {'当たる' if lv['normal'] else '当たらない'}"
+                f" → {lv['reading']}")
     log("\n■ 決める時点ごとの「予測の平均 − 実際の頻度」（下落の線が 5%・10% の 6マスの最小〜最大（平均））と AUC")
     for name in order:
         a = arms[name]
@@ -655,17 +798,24 @@ def report(res: Dict) -> None:
                         + ("" if q["ok_brier"] else " ▲"))
         log(f"  {_step(c['step'])}・{c['ahead']}本・{E._drop_name(c['drop'])} | {c['freq'] * 100:.1f}%・{c['base'] * 100:.1f}% | "
             + " | ".join(cols))
-    log(f"\n■ 判定4 の組ごと（10本後に 5%以上安い。予測の確率で {GROUPS}等分。予測の平均 → 実際の頻度（差・線））")
     for n in judged:
+        f = arms[n]["fit"]
+        log(f"  {arms[n]['name']}: 線を変えたときの外れたマスの数 " + "・".join(f"{z}SE で {k}" for z, k in f["bad_at"].items())
+            + f" / Brier の基準との差（27マスの平均。負なら基準より良い）{f['dbrier']:+.5f}")
+    log(f"\n■ 判定4 の組ごと（10本後に 5%以上安い。予測の確率で {GROUPS}等分。予測の平均 → 実際の頻度（差・線 = max({Z_GROUP:g}SE, "
+        f"{TOL * 100:g}pt））。× = 外れ）")
+    for n in order:
         a = arms[n]
-        log(f"  {a['name']}: " + " / ".join(
-            f"{_step(c['step'])}の{('低い', '中の', '高い')[c['tier']] if GROUPS == 3 else c['tier']}組 "
+        log(f"  {a['name']}{'' if a['judged'] else '（参考）'}: " + " / ".join(
+            f"{_step(c['step'])}の{_tier_name(c['tier'])}組 "
             f"{c['pred'] * 100:.1f}% → {c['freq'] * 100:.1f}%（{c['gap'] * 100:+.1f}pt・線 {c['tol'] * 100:.1f}pt）"
             + ("" if c["ok"] else " ×") for c in a["group"]["cells"]))
+        off = spread_off(a["slope"])
         log("    線を変えたときの外れた組の数: " + "・".join(f"{z}SE で {k}" for z, k in a["group"]["bad_at"].items())
             + " / 開きの合い方（傾き。1 なら合う）: " + "・".join(
-                f"{_step(j)} {s['slope']:.2f}（±{s['se']:.2f}）" for j, s in a["slope"].items()))
-    key = f"{HOLD_ARM[0]}:{HOLD_ARM[1]}"
+                f"{_step(j)} {s['slope']:.2f}（±{s['se']:.2f}）" for j, s in a["slope"].items())
+            + (" → 開きは合っていない（" + "・".join(_step(j) for j in off) + f"。1 から {Z_SPREAD:g}SE を超えて離れる）" if off else ""))
+    key = res.get("hold", {}).get("arm")
     if key in arms:
         log(f"\n■ 判定3 持ち続けるかの判断の材料になるか（{arms[key]['name']} の下落確率で3等分。上 = 確率が高い組）")
         for j, h in arms[key]["hold"].items():
@@ -673,19 +823,44 @@ def report(res: Dict) -> None:
             log(f"  {_step(j)}: a 下落の頻度 上 {fa['m1'] * 100:.1f}%・下 {fa['m0'] * 100:.1f}%（差 {fa['diff'] * 100:+.1f}pt・SE "
                 f"{fa['se'] * 100:.1f}）{E._mark(h['a'])} / b 10本後までの平均 上 {fb['m1'] * 100:+.2f}%・下 {fb['m0'] * 100:+.2f}%"
                 f"（差 {fb['diff'] * 100:+.2f}pt・SE {fb['se'] * 100:.2f}）{E._mark(h['b'])} → {h['reading']}")
+        log(f"  → 全体の読み方（5本後と 10本後の両方で a と b がそろったときだけ「材料になる」）: {res['hold']['reading']}")
+        log("  組ごとの、持ち続けたときの値動き（決める時点の終値から N本後まで。参考）")
+        for j, h in arms[key]["hold"].items():
+            for t, rows in zip(("下", "中", "上"), h["tiers"]):
+                for r in rows:
+                    if "median" not in r:
+                        continue
+                    log(f"    {_step(j)}・{t}・{r['ahead']}本: {r['n']:,}件 平均 {r['mean'] * 100:+.2f}%（±{r['se'] * 100:.2f}）"
+                        f"・中央値 {r['median'] * 100:+.2f}%・+5%以上 {r['up5'] * 100:.1f}%・+10%以上 {r['up10'] * 100:.1f}%"
+                        f"・安い {r['d0'] * 100:.1f}%・5%以上安い {r['d5'] * 100:.1f}%・10%以上安い {r['d10'] * 100:.1f}%")
+    log("\n■ 予測の確率で5つに分けたときの「予測の平均 → 実際の頻度」（10本後に 5%以上安い。判定する型。参考）")
+    for n in judged:
+        for j, rel in arms[n]["reliability"].items():
+            log(f"  {arms[n]['name']}・{_step(j)}: " + " / ".join(f"{q['pred'] * 100:.1f}% → {q['freq'] * 100:.1f}%" for q in rel))
+    log("\n■ 期間ごとの「予測の平均 → 実際の頻度（基準）」（10本後に 5%以上安い。参考。時期による動き）")
+    for n in [key, f"{HOLD_ARM[0]}:flat"]:
+        if n not in arms:
+            continue
+        for j, cells in arms[n]["by_period"].items():
+            log(f"  {arms[n]['name']}・{_step(j)}: " + " / ".join(
+                f"{c['period']} {c['pred'] * 100:.1f}% → {c['freq'] * 100:.1f}%（{c['base'] * 100:.1f}%）" for c in cells))
     log("\n■ 形（期間ごとに過去の事象から決めた a + b × exp(−k ÷ c)。平均を 1 にそろえた後の値）")
     for s in res["shape"]:
         log(f"  {s['period']}: a {s['a']:.3f}・b {s['b']:.3f}・c {s['c']:g} → " + "・".join(
             f"{k}本目 {v:.2f}" for k, v in s["at"].items()) + ("（範囲に収めた）" if s["clipped"] else ""))
-    log("\n■ 事前分布（最後の期間。μλ・σλ・α・β・ση）と、荒さの傾き β の期間ごとの最小〜最大")
+    log("\n■ 事前分布（最後の期間。μλ・σλ・α・β・ση）と、荒さの傾き β・位置 μλ の期間ごとの最小〜最大")
     for name, th in res["theta"].items():
         f, k = name.split(":")
-        b = th["beta"]
+        b, m = th["beta"], th["mu_lam"]
         log(f"  {arm_name(f, k)}: " + "・".join(f"{v:+.3f}" for v in th["last"])
-            + (f" / β {min(b):+.2f}〜{max(b):+.2f}" if VARIANT[k].slope else ""))
+            + (f" / β {min(b):+.2f}〜{max(b):+.2f}" if VARIANT[k].slope else "") + f" / μλ {min(m):+.3f}〜{max(m):+.3f}"
+            + f" / EM の回数は最大 {th['em_max']}" + ("（上限に届いた期間がある = 決め切れていない）" if th["em_max"] >= E.EM_MAX else ""))
     log("\n■ t 分布の型が期間ごとに選んだ自由度")
     for k, vs in res["picked_nu"].items():
         log(f"  {VARIANT[k].ja}: " + " ".join(E.nu_name(v) for v in vs))
+    log("\n■ 自由度ごとの周辺対数尤度（過去の事象の 1事象あたり・期間の平均。大きいほど日足に合う。参考）")
+    for k, rows in res["by_nu"].items():
+        log(f"  {VARIANT[k].ja}: " + "・".join(f"{E.nu_name(r['nu'])} {r['marg']:.3f}" for r in rows))
 
 
 # --------------------------------------------------------------------------- 物差しの確かめ（作りものの世界）
@@ -782,9 +957,16 @@ def selfcheck(workers: int, n: int = 5600, seed: int = 137, nus: Sequence[float]
         log("  型 | 判定1 外れたマス（① ずれ・② Brier）・一番大きなずれ | 判定4 外れた組・一番大きなずれ | 当たるか | 判定2 更新")
         for key in [f"{f}:{v.key}" for v in VARIANTS for f in FAMILIES if f"{f}:{v.key}" in res["arms"]]:
             log("  " + arm_line(res["arms"][key]))
+        log("  段ごとの読み方: " + " / ".join(f"{VARIANT[k].ja} → {lv['reading']}" for k, lv in res["levels"].items()))
         h = res["arms"][f"{HOLD_ARM[0]}:{HOLD_ARM[1]}"]["hold"]
         log("  判定3（" + arm_name(*HOLD_ARM) + "）: " + " / ".join(
-            f"{_step(j)} {q['reading']}（a {E._mark(q['a'])}・b {E._mark(q['b'])}）" for j, q in h.items()))
+            f"{_step(j)} {q['reading']}（a {E._mark(q['a'])}・b {E._mark(q['b'])}）" for j, q in h.items())
+            + f" → 全体 {res['hold']['reading']}")
+        for key in [f"{f}:{k}" for k in JUDGED for f in FAMILIES]:
+            a = res["arms"][key]
+            log(f"  {a['name']} の組ごと: " + " / ".join(
+                f"{_step(c['step'])}の{_tier_name(c['tier'])}組 {c['pred'] * 100:.1f}% → {c['freq'] * 100:.1f}%（{c['gap'] * 100:+.1f}pt"
+                f"・線 {c['tol'] * 100:.1f}pt）" + ("" if c["ok"] else " ×") for c in a["group"]["cells"]))
         last = res["shape"][-1]
         th = res["theta"]["t:shape_s"]
         log(f"  最後の期間の形: a {last['a']:.3f}・b {last['b']:.3f}・c {last['c']:g} / 荒さの傾き β（t 分布・①＋②）: "
@@ -864,7 +1046,7 @@ def ruler(reps: int, workers: int, n: int = 5600, min_past: int = MIN_PAST, seed
     """
     物差しの確かめ（判定4 の線）。実データに近い作りものの世界を reps 回ずつ作り、合っている型（①＋②）と、荒さの傾きを
     欠く型（①）を本当の自由度で回す。合っている型が偶然で外れる回数と、欠く型が外れる回数（見つける力）を、線の候補ごとに
-    数える。乱数の表は 20万回ぶん（本番は 100万回。確率の違いは 0.1pt に満たない）。
+    数える。乱数の表は 20万回ぶん（本番は 100万回。作りものの世界の形で比べると、表の値の違いは最大 0.14pt）。
     """
     out: Dict = {}
     for wi, (world, kw) in enumerate(worlds):

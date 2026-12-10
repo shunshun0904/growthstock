@@ -16,6 +16,8 @@
 - 前向き: 「実験136 の型」は実験136 の計算と同じ数。後の期間の事象・決める時点より後の足を変えても、その時点までの予測・形は
   変わらない。更新なしの確率は、事前分布と、その先の足の形で出す。t 分布の型は直しごと・期間ごとに自由度を選ぶ
 - 物差しと判定: 組ごとの数が手の計算と合う。判定4 は全部の組がそろったときだけ。27マスでは見えない「開きすぎ」を組で見つける
+- 先に決めた読み方: 段ごと（t 分布・正規の両方が当たるときだけ「当たる」）・判定3 の全体（5本後と 10本後の両方で a と b が
+  そろったときだけ「材料になる」）・開きの傾きが 1 から決めた線を超えて離れた時点。期間ごとの表は、件数で平均すると判定1 のマスに戻る
 - 作りものの世界: 形・荒さの傾き・向きが逆に出る・月ごとのぶれ が、決めたとおりに入る
 - 一通り: 形のある世界では実験136 の型が外れて ① が通る。荒さの傾きのある世界では ① が組で外れて ①＋② が通る。向きが逆に出る
   世界では、向きを学ぶ型が「安い」のマスで外れ、③ はそこを外さない。直しの要らない世界では、どの型も実験136 の型と同じように通る。
@@ -72,6 +74,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(M.GROUPS, 3)
         self.assertEqual(M.GROUP_LINES, (2.5, 3.0, 3.5, 4.0))
         self.assertIn(M.Z_GROUP, M.GROUP_LINES)                                    # 線は、確かめで並べた候補の中から決めた
+        self.assertIn(M.Z_SPREAD, M.GROUP_LINES)
         self.assertEqual(M.HOLD_ARM, ("t", "shape_s_fix"))
         self.assertEqual((M.SHAPE_RANGE, M.BETA), ((0.2, 5.0), (-1.5, 1.5)))
         self.assertEqual(M.THETA0, (0.0, 0.10, 0.0, 0.0, 0.50))
@@ -530,6 +533,44 @@ class JudgeTest(unittest.TestCase):
         self.assertFalse(up["hit"])
 
 
+class ReadingTest(unittest.TestCase):
+    def test_level_reading(self):
+        self.assertEqual(M.level_reading(True, True), "当たる")
+        self.assertEqual(M.level_reading(True, False), "片方の族だけ（線の近く）")
+        self.assertEqual(M.level_reading(False, True), "片方の族だけ（線の近く）")
+        self.assertEqual(M.level_reading(False, False), "当たらない")
+
+    def test_hold_reading_needs_both_updated_steps(self):
+        yes, a_only, b_only = {"a": True, "b": True}, {"a": True, "b": False}, {"a": False, "b": True}
+        self.assertEqual(M.hold_reading({0: a_only, 5: yes, 10: yes}), "材料になる")
+        self.assertEqual(M.hold_reading({0: yes, 5: yes, 10: a_only}), "片方の時点だけ（3回見ているので、偶然の見込みがある）")
+        self.assertEqual(M.hold_reading({0: yes, 5: a_only, 10: yes}), "片方の時点だけ（3回見ているので、偶然の見込みがある）")
+        self.assertEqual(M.hold_reading({0: yes, 5: a_only, 10: a_only}), "材料にならない")     # 到達日だけでは数えない
+        self.assertEqual(M.hold_reading({0: yes, 5: b_only, 10: a_only}), "材料にならない")     # a と b は同じ時点でそろうこと
+        self.assertEqual(M.hold_reading({0: yes}), "材料にならない")
+        self.assertEqual(M.hold_reading({"0": a_only, "5": yes, "10": yes}), "材料になる")      # JSON に書いた後（鍵が文字）でも同じ
+
+    def test_spread_off(self):
+        z = M.Z_SPREAD
+        slopes = {0: {"slope": 1.0 - (z + 0.5) * 0.1, "se": 0.1},           # 開きすぎ（傾きが小さい）
+                  5: {"slope": 1.0 - (z - 0.5) * 0.1, "se": 0.1},           # 線の内側
+                  10: {"slope": 1.0 + (z + 0.5) * 0.1, "se": 0.1}}          # 開き足りない（傾きが大きい）
+        self.assertEqual(M.spread_off(slopes), [0, 10])                     # 1 から Z_SPREAD × SE を超えて離れた時点だけ
+        self.assertEqual(M.spread_off({0: {"slope": 0.5, "se": float("nan")}}), [])
+        self.assertEqual(M.spread_off({"5": {"slope": 1.0 + (z + 0.5) * 0.1, "se": 0.1}}), [5])   # 鍵が文字でも同じ
+
+    def test_period_cells(self):
+        plan = [{"period": "A", "eval": np.array([0, 1])}, {"period": "B", "eval": np.array([2, 3, 4])}]
+        p = np.array([0.1, 0.3, 0.2, 0.4, 0.6])
+        y = np.array([0.0, 1.0, 0.0, 0.0, 1.0])
+        b = np.array([0.25, 0.25, 0.3, 0.3, 0.3])
+        cells = M.period_cells(p, y, b, plan)
+        self.assertEqual([(c["period"], c["n"]) for c in cells], [("A", 2), ("B", 3)])
+        np.testing.assert_allclose([c["pred"] for c in cells], [0.2, 0.4])
+        np.testing.assert_allclose([c["freq"] for c in cells], [0.5, 1.0 / 3.0])
+        np.testing.assert_allclose([c["base"] for c in cells], [0.25, 0.3])
+
+
 class WorldTest(unittest.TestCase):
     def test_default_world_has_no_shape_slope_or_shocks(self):
         ev = M.synth_events(3000, nu=INF, seed=1)
@@ -677,6 +718,34 @@ class EndToEndTest(unittest.TestCase):
         self.assertLess(max(abs(b) for b in r["theta"]["t:shape_s"]["beta"]), 0.12)
         self.assertEqual(r["n_eval"], sum(p["eval"] for p in r["plan"]))
         self.assertEqual(len(r["arms"]), 2 * 6 + 1)                         # 6つの直し × 2つの族 ＋ 正規だけの「本数ごとの形」
+        self.assertEqual(sorted(r["theta"]), sorted(r["arms"]))
+        for name, th in r["theta"].items():                                 # EM の回数（その型が使う自由度のぶん）は、上限まで
+            self.assertTrue(1 <= th["em_max"] <= E.EM_MAX, (name, th["em_max"]))
+            self.assertEqual((len(th["beta"]), len(th["mu_lam"]), len(th["last"])), (len(r["plan"]), len(r["plan"]), 5))
+
+    def test_readings_and_period_tables(self):
+        for name in ("plain", "slope"):
+            r = self.res[name]
+            self.assertEqual(list(r["levels"]), list(M.JUDGED))
+            for k, lv in r["levels"].items():
+                self.assertEqual((lv["t"], lv["normal"]), (r["arms"][f"t:{k}"]["hit"], r["arms"][f"normal:{k}"]["hit"]))
+                self.assertEqual(lv["reading"], M.level_reading(lv["t"], lv["normal"]))
+            self.assertEqual(r["hold"]["arm"], "t:shape_s_fix")
+            self.assertEqual(r["hold"]["reading"], M.hold_reading(r["arms"]["t:shape_s_fix"]["hold"]))
+        r = self.res["slope"]
+        self.assertEqual(r["levels"]["shape"]["reading"], "当たらない")       # 荒さの傾きを欠く段は外れ、入れた段は当たる
+        self.assertEqual(r["levels"]["shape_s"]["reading"], "当たる")
+        r = self.res["plain"]
+        for key in ("t:shape", "normal:flat"):
+            arm = r["arms"][key]
+            self.assertEqual(sorted(arm["by_period"]), [0, 5, 10])
+            for j in E.STEPS:
+                cells = arm["by_period"][j]
+                self.assertEqual([(c["period"], c["n"]) for c in cells], [(p["period"], p["eval"]) for p in r["plan"]])
+                cell = [c for c in arm["fit"]["cells"] if (c["step"], c["ahead"], c["drop"]) == (j,) + M.KEY][0]
+                n = np.array([c["n"] for c in cells], dtype=float)
+                for name in ("pred", "freq", "base"):                       # 件数で平均すると、判定1 のそのマスの数に戻る
+                    self.assertAlmostEqual(float((n * [c[name] for c in cells]).sum() / n.sum()), cell[name], places=6)
 
     def test_flat_arm_is_experiment_136(self):
         ev = self.ev["plain"]
@@ -698,7 +767,8 @@ class EndToEndTest(unittest.TestCase):
             out = buf.getvalue()
             self.assertIsNone(re.search(r"S\d{4}", out))
             for word in ("判定1", "判定4", "判定2", "判定3", "当たる", "① 形", "①＋② 形・荒さ", "①＋②＋③ 形・荒さ・向き",
-                         "実験136 の型", "正規", "荒さの傾き", "開きの合い方"):
+                         "実験136 の型", "正規", "荒さの傾き", "開きの合い方", "段ごとの読み方", "全体の読み方", "期間ごとの",
+                         "予測の確率で5つに分けた", "自由度ごとの周辺対数尤度", "線を変えたときの外れたマスの数"):
                 self.assertIn(word, out, word)
             text = json.dumps(E134._plain(self.res[name]), ensure_ascii=False)
             self.assertIsNone(re.search(r"S\d{4}", text))
