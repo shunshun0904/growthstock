@@ -91,7 +91,9 @@
   - 点ごとの順位の当たり具合と、警告の数ごとの「捕まえた割合」「警告の出た場面のうち大負けで終わった割合・待てば届いた割合」
   - 含み益の帯をそろえた読み: 同じ含み益の帯の中だけで比べた順位の当たり具合（50% を超えれば、含み益の大きさだけでは
     分からないことを見分けている）。含み益の帯 × 日の帯をそろえた読みも並べる
-  - 確率の当たり具合（上の 5）と、型の確率が 5%・10%・20%・30% 以上の場面の数・実際に大負けで終わった割合
+  - 確率の当たり具合（上の 5）と、型の確率が 5%・10%・20%・30% 以上の場面の数・実際に大負けで終わった割合・待てば届いた割合、
+    その高さ以上の日が1日でもあった取引の数（大負け・待てば届いた・どちらでもない）
+  - 警告の数を場面の 5% きざみで動かしたときの「捕まえた割合」の並び（図に使う）
   - 取引の単位の読み（プラスで引けた最初の日の点）・警告の出た取引の数え上げ（警告が1日でも出た取引・そのうち大負け・
     そのうち待てば届いた取引）・最初に警告の出た日
   - 大負けの取引のうち、プラスで引けた日が1日も無かった取引の数（プラスの日の警告では捕まえられない）
@@ -173,6 +175,8 @@ RIVALS: Tuple[str, ...] = ("gain", "rough")
 READS: Tuple[str, ...] = ("noup", "dist", "table", "days")
 #: 警告の数（場面の何割に警告を出すか。参考の例）
 SHARES: Tuple[float, ...] = (0.10, 0.25, 0.50)
+#: 警告の数を動かしたときの並び（場面の 5% きざみ。図に使う参考の数）
+CURVE_SHARES: Tuple[float, ...] = tuple(round(0.05 * i, 2) for i in range(1, 21))
 #: 警告の出た取引を数え上げる点（頻度の表・残りの日数は同じ点の場面が多く、線をまたぐ組をまとめて数えることになるので、入れない）
 WARN_SCORES: Tuple[str, ...] = ("model", "gain", "rough", "noup", "dist")
 #: 判定の線
@@ -671,6 +675,8 @@ def risk_block(scores: Dict[str, np.ndarray], y: np.ndarray, month: np.ndarray, 
       cap[割合][点] 警告を場面の「割合」に出したときの、捕まえた割合・警告の出た場面のうち大負けで終わった割合・待てば届いた
                     割合・損で終わった割合
       cap_diff[割合][相手]  捕まえた割合の差（型 − 相手）と、引き直しの標準誤差（線は引き直しごとに引き直す）
+      curve[点]     警告の数を場面の 5% きざみで動かしたときの、捕まえた割合・警告の出た場面のうち大負けで終わった割合・待てば
+                    届いた割合の並び（shares = 警告の数。図に使う）
       within[そろえ方][点]  含み益の帯（gain）・含み益の帯 × 日の帯（cell）をそろえた順位の当たり具合と、50% との差 ÷ 標準誤差
       within_diff[そろえ方][相手]  そろえた順位の当たり具合の差（型 − 相手）
       months・event_months・top3    月の数・大負けの場面のある月の数・大負けの場面の多い 3つの月が占める割合（%）
@@ -729,6 +735,12 @@ def risk_block(scores: Dict[str, np.ndarray], y: np.ndarray, month: np.ndarray, 
             d = out["cap"][key][main]["capture"] - out["cap"][key][name]["capture"]
             se = float(np.nanstd(cap_b[main][:, si] - cap_b[name][:, si], ddof=1) * 100.0) if len(W) > 1 else float("nan")
             out["cap_diff"][key][name] = {"diff": d, "se": se, "z": _z(d, se)}
+    out["curve"] = {"shares": list(CURVE_SHARES)}
+    for name in names:
+        fs = [flags_top(scores[name], share) for share in CURVE_SHARES]
+        out["curve"][name] = {"capture": [float((f * y).sum() / y.sum() * 100.0) for f in fs],
+                              "hit_rate": [float((f * y).sum() / f.sum() * 100.0) for f in fs],
+                              "reach": [float((f * reach).sum() / f.sum() * 100.0) for f in fs]}
     cell = np.asarray(gb) * 100 + np.asarray(db)
     for kind, st in (("gain", np.asarray(gb)), ("cell", cell)):
         inf_w = {}
@@ -787,7 +799,8 @@ def calib_tables(T, rows: np.ndarray, scene: np.ndarray, prob: np.ndarray, base:
       cells   全体と、確率で3等分した組のマス（差 = 予測の平均 − 実際の割合。月でまとめた標準誤差。線 = max(4SE, 2ポイント)）
       gain・day  含み益の帯ごと・日の帯ごとのマス
       brier   Brier（型）と、頻度の表 base との差（月でまとめた標準誤差）
-      levels  型の確率が高さ以上の場面の数・取引の数・実際に大負けで終わった割合・待てば届いた割合
+      levels  型の確率が高さ以上の場面の数・実際に大負けで終わった割合・待てば届いた割合と、その高さ以上の日が1日でもあった
+              取引の数・そのうち大負けで終わった取引・待てば届いた取引の数
     """
     i, j = np.nonzero(np.asarray(scene, dtype=bool) & np.asarray(rows, dtype=bool)[:, None])
     y = event_of(T, loss)[i].astype(float)
@@ -811,10 +824,13 @@ def calib_tables(T, rows: np.ndarray, scene: np.ndarray, prob: np.ndarray, base:
                     "table": float(((b - y) ** 2)[okb].mean()) if okb.any() else nan, "diff": d, "se": se, "z": _z(d, se),
                     "n": int(okb.sum())}
     out["levels"] = []
+    y_trade, reach_trade = event_of(T, loss), np.asarray(T.hit_day) <= HOLD
     for lv in levels:
         m = p >= lv
+        tr = np.unique(i[m])
         out["levels"].append({"level": lv, "n": int(m.sum()), "share": float(m.mean() * 100.0) if len(i) else nan,
-                              "trades": int(len(np.unique(i[m]))), "pred": float(p[m].mean() * 100.0) if m.any() else nan,
+                              "trades": int(len(tr)), "trade_events": int(y_trade[tr].sum()),
+                              "trade_reach": int(reach_trade[tr].sum()), "pred": float(p[m].mean() * 100.0) if m.any() else nan,
                               "real": float(y[m].mean() * 100.0) if m.any() else nan,
                               "reach": float(reach[m].mean() * 100.0) if m.any() else nan})
     return out
@@ -1183,8 +1199,11 @@ def _report_calib(title: str, c: Dict) -> None:
     log(f"      外れのマス {c['bad']}/{c['cells_n']}・Brier 型 {b['model']:.5f} / 頻度の表 {b['table']:.5f}・差 {_num(b['diff'], 5)}"
         f"（標準誤差 {_num(b['se'], 5, False)}・{_num(b['z'])}倍。負なら型のほうが良い）")
     log("      型の確率が高さ以上の場面: " + " / ".join(
-        f"{lv['level'] * 100:g}% 以上 {lv['n']:,}個（場面の {_pct(lv['share'])}・取引 {lv['trades']:,}件）→ 大負けで終わった "
+        f"{lv['level'] * 100:g}% 以上 {lv['n']:,}個（場面の {_pct(lv['share'])}）→ 大負けで終わった "
         f"{_pct(lv['real'])}・待てば届いた {_pct(lv['reach'])}" for lv in c["levels"]))
+    log("      その高さ以上の日が1日でもあった取引: " + " / ".join(
+        f"{lv['level'] * 100:g}% 以上 {lv['trades']:,}件（大負け {lv['trade_events']:,}件・待てば届いた {lv['trade_reach']:,}件・"
+        f"どちらでもない {lv['trades'] - lv['trade_events'] - lv['trade_reach']:,}件）" for lv in c["levels"]))
 
 
 def report(res: Dict) -> None:

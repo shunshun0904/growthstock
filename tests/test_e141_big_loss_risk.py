@@ -512,6 +512,31 @@ class TestBlocks(unittest.TestCase):
         self.assertAlmostEqual(b["top3"], np.sort(ev)[::-1][:3].sum() / ev.sum() * 100.0)
         self.assertNotIn("periods", b)
 
+    def test_risk_block_curve(self):
+        # 警告の数を 5% きざみで動かした並び（図に使う参考の数）。例に並べる 1割・4件に1件・半分の数と同じ
+        sc, y, month, trade, reach, wait, gb, db = block_inputs()
+        b = M.risk_block(sc, y, month, trade, reach, wait, gb, db, reps=10, seed=3)
+        cv = b["curve"]
+        self.assertEqual(cv["shares"], list(M.CURVE_SHARES))
+        self.assertEqual((len(M.CURVE_SHARES), M.CURVE_SHARES[0], M.CURVE_SHARES[-1]), (20, 0.05, 1.0))
+        self.assertEqual(set(cv), {"shares"} | set(sc))
+        for name in sc:
+            c = cv[name]
+            self.assertEqual([len(c[k]) for k in ("capture", "hit_rate", "reach")], [20, 20, 20])
+            self.assertTrue(all(b2 >= a2 - 1e-9 for a2, b2 in zip(c["capture"], c["capture"][1:])))
+            self.assertAlmostEqual(c["capture"][-1], 100.0)
+            self.assertAlmostEqual(c["hit_rate"][-1], y.mean() * 100.0)
+            self.assertAlmostEqual(c["reach"][-1], reach.mean() * 100.0)
+            for share in M.SHARES:
+                k = M.CURVE_SHARES.index(share)
+                ref = b["cap"][f"{share:g}"][name]
+                self.assertAlmostEqual(c["capture"][k], ref["capture"])
+                self.assertAlmostEqual(c["hit_rate"][k], ref["hit_rate"])
+                self.assertAlmostEqual(c["reach"][k], ref["reach"])
+            f = M.flags_top(sc[name], 0.35)
+            k = M.CURVE_SHARES.index(0.35)
+            self.assertAlmostEqual(c["capture"][k], (f * y).sum() / y.sum() * 100.0)
+
     def test_risk_block_periods(self):
         sc, y, month, trade, reach, wait, gb, db = block_inputs()
         period = np.where(month < 6, "A", np.where(month < 11, "B", "C")).astype(object)
@@ -657,6 +682,12 @@ class TestCountsAndCalib(unittest.TestCase):
         self.assertAlmostEqual(lv[0]["real"], 100.0)
         self.assertEqual(lv[0]["trades"], 2)
         self.assertTrue(np.isnan(lv[1]["real"]))
+        # その高さ以上の日が1日でもあった取引: 0.2 以上は行 0 と行 4（どちらも大負け）。0.9 以上は無い
+        self.assertEqual((lv[0]["trade_events"], lv[0]["trade_reach"]), (2, 0))
+        self.assertEqual((lv[1]["trades"], lv[1]["trade_events"], lv[1]["trade_reach"]), (0, 0, 0))
+        # 0.05 以上は場面の全部: 取引は行 0・1・2・4。大負け 2件（行 0・4）・待てば届いた 1件（行 2）
+        low = M.calib_tables(self.T, self.rows, self.plus, prob, base, levels=(0.05,))["levels"][0]
+        self.assertEqual((low["n"], low["trades"], low["trade_events"], low["trade_reach"]), (6, 4, 2, 1))
 
 
 class TestJudge(unittest.TestCase):
@@ -933,7 +964,7 @@ class TestRunAndReport(unittest.TestCase):
         for word in ("■ 1. 大負けで終わった取引の数", "■ 2. 判定", "■ 3. 警告の出た取引の数え上げ", "■ 4. 確率の当たり具合", "■ 5. 参考の対象・場面",
                      "■ 6. 取引の単位の読み", "■ 7. 大負けの線を変えたとき", "■ 8. 期間ごとに決めた数", "【判定】", "判定: 「",
                      "含み益の帯 × 日の帯をそろえた、型の順位の当たり具合", "期間ごとの順位の当たり具合", "型が相手を上回った期間",
-                     "大負けの場面のある月"):
+                     "大負けの場面のある月", "その高さ以上の日が1日でもあった取引"):
             self.assertIn(word, text)
         dump = json.dumps(E134._plain(res), ensure_ascii=False)
         for blob in (text, dump):
