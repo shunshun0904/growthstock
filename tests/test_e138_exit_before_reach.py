@@ -119,7 +119,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual((M.MIN_PAST, M.MIN_PAST_SET), (E134.MIN_TRAIN_ROWS, 200))
         self.assertEqual(M.arm_key(M.MAIN), "t:upd:mix")
         self.assertEqual(len({M.arm_name(a) for a in M.ARMS + M.ARMS_ALL}), len(set(M.ARMS + M.ARMS_ALL)))
-        self.assertEqual((M.Z, M.Z_GROUP, M.TOL, M.GROUPS), (2.0, 3.0, 0.02, 3))
+        self.assertEqual((M.Z, M.Z_GROUP, M.TOL, M.GROUPS), (2.0, 4.0, 0.02, 3))
         self.assertEqual((M.MIN_SOLD, M.N_PERM, M.PERM_P), (30, 10_000, 0.025))
         self.assertEqual((M.N_PAIRS, M.SIM_SEED), (20_000, 138))
         self.assertEqual(M.BANDS, ((1, 5), (6, 10), (11, 15), (16, 19)))
