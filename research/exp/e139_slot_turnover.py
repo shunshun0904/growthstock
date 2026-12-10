@@ -3,10 +3,7 @@
 実験139: 買った後、+10% の指値に届く前に含み益が +5〜8% で引けたら翌朝売る売り方を、資金の回転まで入れて、今の売り方と比べる
 （同時に3銘柄までの枠の模擬。検証だけ。本番の売りのルール・買いの規則・モデル・画面は変えない）。
 
-【作業中】判定の線と、誤差の出し方は、まだ仮の値（Z・JUDGED_FORM・judge）。作りものの世界での確かめと、運用者の選択の後で決める。
-実データの成績（早く売る側の数・損益）は、決めて先にコミットするまで出さない。
-
-経緯（docs/MODEL_ADOPTION_RULES.md §111-1・§111-2）
+経緯（docs/MODEL_ADOPTION_RULES.md §111-1・§111-2・§112）
   実験138 では、+5〜8% の場面で翌朝に売っても待っても、1取引の平均は変わらなかった（惜しい帯以上 389件で +0.15pt・標準誤差
   0.33pt）。ただ、早く売れば枠が早く空き、次の取引に回せる。この「回転の分」は実験138 では数えていない。運用者の選択
   （2026-12-10）「資金の回転まで入れて比べる」で、同時に3銘柄までの枠の模擬で比べる。
@@ -31,11 +28,19 @@
   差 = 早く売る − 今の売り方。内訳は次の 2つで、足すと差になる
     取引ごとの分  両方の売り方で買えた取引の、売り方の違いの分（実験138 で見た「売る − 待つ」と同じもの）
     回転の分      早く売る側だけが買えた取引の損益 − 今の売り方の側だけが買えた取引の損益（枠が早く空いた分）
+  標準誤差は、月を単位にしたものと、月のブロックのブートストラップ（暦の月を引き直して枠の模擬を回し直す）の大きいほう
 
-  python3 research/exp/e139_slot_turnover.py --check-only
-  python3 research/exp/e139_slot_turnover.py --selfcheck
-  python3 research/exp/e139_slot_turnover.py --ruler 200
-  python3 research/exp/e139_slot_turnover.py
+判定（運用者の選択 2026-12-10: 本番の買い方で判定する）
+  本番の買い方（3本とも 95 以上・その日の上位2件・同時に3銘柄）で、差（合計）が標準誤差の 2倍を超えて正なら「上がる」、
+  負なら「下がる」、どちらでもなければ「どちらとも言えない」
+  参考（判定に使わない）: 内訳、回転の分の見積もり（余分に買えた件数 × 見送った候補の平均。運用者の選択で、大きい・小さいの
+  線は置かず、数と標準誤差だけを書く）、ほかの買い方の形（月に2件まで・同時に1〜2銘柄・85 以上まで買う・候補の全部から買う）、
+  ほかの帯（+3〜5%・+8〜10%）、売った朝に次を買える約束、枠がいつも埋まるときの目安、手数料・すべり
+
+  python3 research/exp/e139_slot_turnover.py --selfcheck       部品の確かめ（実データは読まない）
+  python3 research/exp/e139_slot_turnover.py --ruler 1000      物差しの確かめ（作りものの世界。実データは読まない）
+  python3 research/exp/e139_slot_turnover.py --check-only      件数だけ（今の売り方の側。損益と、早く売る側の数は出さない）
+  python3 research/exp/e139_slot_turnover.py                   実データで回す（1回だけ）
 """
 from __future__ import annotations
 
@@ -113,12 +118,10 @@ EXITS: Tuple[Exit, ...] = (
     Exit("z58m", f"{E8.zone_name(ZONE)} で引けたら翌朝売る・売った朝の寄りで次を買える約束", ZONE, True),
 )
 MAIN_EXIT = EXITS[0].key
-#: 【仮】判定する買い方の形
+#: 判定する買い方の形（運用者の選択 2026-12-10: 本番の買い方で判定する）
 JUDGED_FORM = "live"
 #: 判定の線（差が、標準誤差の何倍を超えたら「上がる」「下がる」と書くか）
 Z = 2.0
-#: 【仮】回転の分の見積もりの読み方の線（月あたり pt）。見積もり + Z × 標準誤差 がこれ未満なら「回転の効き目は、あっても小さい」
-SMALL = 0.3
 #: 月のブロックのブートストラップの回数と種
 N_BOOT = 2000
 BOOT_SEED = 139
@@ -131,7 +134,7 @@ FULL, TAKEN, CAPPED = 0, 1, 2
 RULER_SE_RATIO = 0.9
 RULER_FALSE_UP = 5.0
 RULER_BOOT = 500
-RULER_SEED = 139000
+RULER_SEED = 1_390_000
 
 DATA_DIR = E135.DATA_DIR
 log = E.log
@@ -419,13 +422,6 @@ def judge(mean: float, se: float, z: float = Z) -> str:
     return "どちらとも言えない"
 
 
-def read_small(mean: float, se: float, small: float = SMALL, z: float = Z) -> str:
-    """回転の分の見積もりの読み方（判定ではない）。見積もり + z × 標準誤差 が small 未満なら「あっても小さい」。"""
-    if not (np.isfinite(mean) and np.isfinite(se)):
-        return "読めない"
-    return "回転の効き目は、あっても小さい" if mean + z * se < small else "回転の効き目が小さいとは言えない"
-
-
 def part_stats(x: np.ndarray, boot: Optional[np.ndarray], period_of_month: np.ndarray) -> Dict:
     """月ごとの差 x の平均・標準誤差（月を単位・ブートストラップ・大きいほう）・半年の期間ごとの平均と、正の期間の数。"""
     mean, se_month = mean_se(x)
@@ -477,6 +473,9 @@ def run_form(B: Book, form: Form, exits: Sequence[Exit] = EXITS, reps: int = N_B
                          "skip_mean_alt": float(p.ret[o][~ta].mean()) if (~ta).any() else nan},
             "both": int(both.sum()), "only_alt": int(ob.sum()), "only_base": int(oa.sum()), "changed": int(changed.sum()),
             "changed_mean": float(dd[changed].mean()) if changed.any() else nan,
+            "changed_hit": float((B.hit_day[o][changed] <= HOLD).mean() * 100) if changed.any() else nan,
+            "changed_base_mean": float(base.ret[o][changed].mean()) if changed.any() else nan,
+            "changed_alt_mean": float(p.ret[o][changed].mean()) if changed.any() else nan,
             "changed_days": float((base.cycle - p.cycle)[o][changed].mean()) if changed.any() else nan,
             "only_alt_mean": float(p.ret[o][ob].mean()) if ob.any() else nan,
             "only_base_mean": float(base.ret[o][oa].mean()) if oa.any() else nan,
@@ -494,7 +493,7 @@ def _form_one(job) -> Dict:
 def run(B: Book, forms: Sequence[Form] = FORMS, exits: Sequence[Exit] = EXITS, reps: int = N_BOOT, seed: int = BOOT_SEED,
         note=E._quiet, workers: int = 1) -> Dict:
     """全部の買い方の形 × 売り方と、「枠がいつも埋まるとき」の目安。"""
-    res: Dict = {"decided": {"judged_form": JUDGED_FORM, "main_exit": MAIN_EXIT, "z": Z, "small": SMALL, "slots": SLOTS,
+    res: Dict = {"decided": {"judged_form": JUDGED_FORM, "main_exit": MAIN_EXIT, "z": Z, "slots": SLOTS,
                              "top_k": TOP_K, "boot": reps, "seed": seed, "n_days": B.n_days, "n_months": B.n_months},
                  "forms": {}, "full": {}}
     jobs = [(B, f, exits, reps, seed) for f in forms]
@@ -514,8 +513,7 @@ def run(B: Book, forms: Sequence[Form] = FORMS, exits: Sequence[Exit] = EXITS, r
     e = res["forms"][JUDGED_FORM]["exits"][MAIN_EXIT]
     d = e["parts"]
     res["verdict"] = {"total": judge(d["total"]["mean"], d["total"]["se"]), "turn": judge(d["turn"]["mean"], d["turn"]["se"]),
-                      "trade": judge(d["trade"]["mean"], d["trade"]["se"]),
-                      "est_turn": read_small(e["est_turn"]["mean"], e["est_turn"]["se"])}
+                      "trade": judge(d["trade"]["mean"], d["trade"]["se"])}
     return res
 
 
@@ -551,8 +549,9 @@ def report_form(r: Dict, a_only: bool = False) -> None:
         log("      月の損益の差（早く売る − 今の売り方）: " + part_line("合計", p["total"]))
         log("        内訳: " + part_line("取引ごとの分", p["trade"]))
         log("              " + part_line("回転の分", p["turn"]))
-        log(f"        両方で買えた {e['both']:,}件（うち早く売った {e['changed']:,}件・その「売る − 待つ」の平均 {_num(e['changed_mean'])}pt・"
-            f"早く空いた日数の平均 {_num(e['changed_days'], 1, False)}日）・早く売る側だけが買えた {e['only_alt']:,}件"
+        log(f"        両方で買えた {e['both']:,}件（うち早く売った {e['changed']:,}件・売った損益 {_num(e['changed_alt_mean'])}%・待った損益 "
+            f"{_num(e['changed_base_mean'])}%・その「売る − 待つ」の平均 {_num(e['changed_mean'])}pt・待てば指値に届いた "
+            f"{_num(e['changed_hit'], 0, False)}%・早く空いた日数の平均 {_num(e['changed_days'], 1, False)}日）・早く売る側だけが買えた {e['only_alt']:,}件"
             f"（平均 {_num(e['only_alt_mean'])}%）・今の売り方の側だけが買えた {e['only_base']:,}件（平均 {_num(e['only_base_mean'])}%）")
         t = e["est_turn"]
         log(f"        参考（回転の分の見積もり = 早く売る側だけが買えた件数 × 今の売り方では買えなかった候補の平均 − 今の売り方の側だけが"
@@ -588,8 +587,9 @@ def report(res: Dict) -> None:
         f"線は標準誤差の {d['z']:g}倍 = ±{d['z'] * p['total']['se']:.2f}pt）→ 「{v['total']}」")
     log(f"  内訳（判定ではない）: 取引ごとの分 {_num(p['trade']['mean'])}pt（標準誤差 {_num(p['trade']['se'], 2, False)}）→ 「{v['trade']}」・"
         f"回転の分 {_num(p['turn']['mean'])}pt（標準誤差 {_num(p['turn']['se'], 2, False)}）→ 「{v['turn']}」")
-    log(f"  回転の分の見積もり（読み方。線は 月 +{d['small']:g}pt）: {_num(e['est_turn']['mean'])}pt（標準誤差 "
-        f"{_num(e['est_turn']['se'], 2, False)}）→ 「{v['est_turn']}」")
+    log(f"  回転の分の見積もり（参考。大きい・小さいの線は置かない）: {_num(e['est_turn']['mean'])}pt（標準誤差 "
+        f"{_num(e['est_turn']['se'], 2, False)}）")
+    log(f"  年に直すと（× 12）: 差 {_num(p['total']['mean'] * 12, 1)}pt（標準誤差 {_num(p['total']['se'] * 12, 1, False)}）")
 
 
 # --------------------------------------------------------------------------- 物差しの確かめ（作りものの世界）
@@ -826,8 +826,7 @@ def ruler(n: int, workers: int, reps: int = RULER_BOOT, seed: int = RULER_SEED, 
         truth, sd = float(m.mean()), float(m.std(ddof=1))
         off_up, off_down = _rates(m - truth, se)
         w["est"] = {"mean": truth, "sd": sd, "se": float(se.mean()), "ratio": float(se.mean() / sd) if sd > 0 else np.nan,
-                    "off_up": off_up, "off_down": off_down,
-                    "small": float((m + Z * se < SMALL).mean() * 100)}
+                    "off_up": off_up, "off_down": off_down, "gap_sd": float((m - g("turn_mean")).std(ddof=1))}
         out["worlds"][key] = w
         note(f"{name}: 済")
     out["min_ratio"] = float(min(w["parts"]["total"]["ratio"] for w in out["worlds"].values()))
@@ -855,7 +854,7 @@ def report_ruler(out: Dict) -> None:
         t = w["est"]
         log(f"    回転の分の見積もり: 平均 {_num(t['mean'], 3)}pt（じかの回転の分の本当の値 {_num(w['parts']['turn']['truth'], 3)}pt）・"
             f"世界ごとの散らばり {t['sd']:.3f}・標準誤差の平均 {t['se']:.3f}（散らばりの {t['ratio']:.2f}倍）・平均から {out['z']:g}倍を超えて"
-            f"外れた割合 上 {t['off_up']:.1f}% / 下 {t['off_down']:.1f}%・「あっても小さい」と読んだ割合 {t['small']:.1f}%")
+            f"外れた割合 上 {t['off_up']:.1f}% / 下 {t['off_down']:.1f}%")
     log(f"\n  線: 標準誤差（大きいほう）の平均が、世界ごとの散らばりの {RULER_SE_RATIO:g}倍以上 → いちばん小さい世界で "
         f"{out['min_ratio']:.2f}倍 → {'○' if out['pass_se'] else '×'}")
     if "false_up" in out:
@@ -958,7 +957,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.check_only:
         log("\n  （確かめだけ。損益と、早く売る側の数は出していない）")
         return 0
-    raise SystemExit("【作業中】判定の線を決めて先にコミットするまで、実データでは回さない")
     res = run(B, reps=args.boot, note=stamp, workers=args.workers)
     res["info"] = info
     res["counts"] = {k: {kk: vv for kk, vv in v.items() if kk != "exits"} for k, v in counts.items()}

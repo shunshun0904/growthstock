@@ -14,7 +14,8 @@
 - 差の内訳: 合計 = 取引ごとの分 + 回転の分。手で数えた例と合う。回転の分の見積もり = 件数 × 候補の平均
 - 誤差: 月を単位にした標準誤差が手の計算と合う。月の引き直しは、種が同じなら同じ数・月をそのまま並べれば じかの数と同じ・
   枠が十分にあって取引どうしが絡まないときは、月を単位にした標準誤差とほぼ同じ
-- 判定と読み方: 標準誤差の 2倍を超えたときだけ「上がる」「下がる」。見積もりの読み方は線の手前だけ「あっても小さい」
+- 判定: 標準誤差の 2倍を超えたときだけ「上がる」「下がる」。回転の分の見積もりは、手で数えた例と合い、どの候補を買えるかが
+  損益と無関係なら、じかの回転の分と平均が合って散らばりは小さい（大きい・小さいの線は置かない）
 - 目安（枠がいつも埋まるとき）と、複利で回した資産: 手の計算と合う
 - 作りものの世界: 買う日の並びは決めたとおり（日の順・その日の中の順位）。候補の表は決めたとおりの形で、種が同じなら同じ。
   買ってすぐが伸びる世界では、指値に届く割合が上がる
@@ -234,6 +235,7 @@ class TestSplit(unittest.TestCase):
         self.assertAlmostEqual(e["parts"]["trade"]["mean"], -2.0)
         self.assertAlmostEqual(e["parts"]["turn"]["mean"], -2.0)
         self.assertAlmostEqual(e["changed_mean"], -4.0)
+        self.assertEqual((e["changed_alt_mean"], e["changed_base_mean"], e["changed_hit"]), (6.0, 10.0, 0.0))
         self.assertAlmostEqual(e["changed_days"], 20.0 - 4.0)
         self.assertAlmostEqual(e["only_alt_mean"], -4.0)
         self.assertAlmostEqual(e["est_turn"]["mean"], -4.0 / 1 / 2)
@@ -374,12 +376,6 @@ class TestErrors(unittest.TestCase):
         self.assertEqual(M.judge(1.0, float("nan")), "判定できない")
         self.assertEqual(M.judge(1.0, 0.0), "判定できない")
 
-    def test_read_small(self):
-        self.assertEqual(M.read_small(0.0, 0.05, small=0.3), "回転の効き目は、あっても小さい")
-        self.assertEqual(M.read_small(0.2, 0.05, small=0.3), "回転の効き目が小さいとは言えない")
-        self.assertEqual(M.read_small(-0.5, 0.5, small=0.3), "回転の効き目が小さいとは言えない")
-        self.assertEqual(M.read_small(float("nan"), 0.1), "読めない")
-
 
 class TestFullRateAndEquity(unittest.TestCase):
     def test_full_rate_by_hand(self):
@@ -466,7 +462,8 @@ class TestRunAndReport(unittest.TestCase):
         for r in res["forms"].values():
             self.assertEqual(list(r["exits"]), [e.key for e in M.EXITS])
             self.assertEqual(r["base"]["n"] + r["base"]["full"] + r["base"]["capped"], r["picks"])
-        self.assertEqual(set(res["verdict"]), {"total", "turn", "trade", "est_turn"})
+        self.assertEqual(set(res["verdict"]), {"total", "turn", "trade"})
+        self.assertEqual(M.JUDGED_FORM, "live")
         words = {"上がる", "下がる", "どちらとも言えない", "判定できない"}
         self.assertTrue({res["verdict"][k] for k in ("total", "turn", "trade")} <= words)
         self.assertEqual(res["decided"]["judged_form"], M.JUDGED_FORM)
