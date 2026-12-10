@@ -41,6 +41,7 @@
   式          −（今の終値から −10% までの対数の距離）÷（ŝ × √残りの日数）。含み益・荒さ・残りの日数を1つの式にまとめた目安
   頻度の表    その期間より前に結果の出ている同じ対象の取引の、同じマス（含み益の帯 × 日の帯）の場面が大負けで終わった割合
               （マスが 30場面に満たなければ同じ含み益の帯、それも満たなければ全体）
+  残りの日数  20 − k（買ってからの日が浅いほど高い。値動きを何も見ない目安）
 
 判定の数: 順位の当たり具合（AUC）
   大負けの場面と、そうでない場面を1つずつ取り出したとき、大負けの場面のほうに高い点が付いている割合（同じ点は半分に数える）。
@@ -65,6 +66,7 @@
                       荒さ・残りの日数を型で組み合わせた分」
        型 − 式        超えなければ「ベイズ推定でなくても、3つの数を1つの式にまとめれば同じだけ見分けられる」
        型 − 頻度の表  超えなければ「過去の頻度の表と区別できない」
+       型 − 残りの日数  超えなければ「買ってからの日数だけで並べるのと区別できない」
      含み益の帯 × 日の帯をそろえた、型の順位の当たり具合が、50% を標準誤差の 2倍を超えて上回らなければ、「含み益と残りの日数で
      分かること以上は、見分けていない」と書く（標準誤差は月でまとめた式だけ）
   3. 順位の当たり具合の差が 2倍を超えても、警告の数を 1割・4件に1件に置いたときの「捕まえた割合」の差（型 − 目安）が正で
@@ -76,7 +78,8 @@
      そのまま信じてはいけない（順位としてだけ読む）」と書く。線の 4倍は実験138 の線の確かめで決めたもので、大負けの確率では
      線の確かめを回していない。だから判定にしない
   6. 判定は場面（取引 × 日）の単位。1つの取引は場面の数だけ数える。取引の単位の読み（プラスで引けた最初の日の点で比べる）を
-     並べ、向きが違えばそう書く
+     並べ、向きが違えばそう書く。半年の期間ごとの順位の当たり具合も並べ、型が目安を上回る期間が、比べられる期間の半分に
+     満たなければ、そう書く。大負けの場面が少ない月にかたまっていれば（多い 3つの月が占める割合）、そう書く
   7. 含み益の帯ごとの大負けの割合は、同じ期間の同じ取引で、もう見ている（§113-1・§113-2。+0〜1% 11.9% 〜 +8〜10% 1.8%）。
      「含み益が小さいほど危ない」は分かっている。新しく見るのは、型の「大負けの確率」（出したことがない）と、点どうしの比べ
   8. 「当たるとは言えない」は「型に見分ける力が無い」ではない。見つけられる差の大きさは、物差しの確かめ（--ruler）で示す
@@ -163,13 +166,14 @@ N_MINUS = len(MINUS_EDGES) + 1
 N_BANDS = N_MINUS + len(PLUS_BANDS)
 #: 点（最初が型。高いほど危ない）と、判定で比べる目安・読みで比べる相手
 SCORES: Tuple[Tuple[str, str], ...] = (("model", "型（大負けの確率）"), ("gain", "含み益が小さい順"), ("rough", "買う前の値動きが荒い順"),
-                                       ("noup", "更新なしの型"), ("dist", "式（距離 ÷ 荒さ）"), ("table", "頻度の表"))
+                                       ("noup", "更新なしの型"), ("dist", "式（距離 ÷ 荒さ）"), ("table", "頻度の表"),
+                                       ("days", "残りの日数が多い順"))
 SCORE_JA: Dict[str, str] = dict(SCORES)
 RIVALS: Tuple[str, ...] = ("gain", "rough")
-READS: Tuple[str, ...] = ("noup", "dist", "table")
+READS: Tuple[str, ...] = ("noup", "dist", "table", "days")
 #: 警告の数（場面の何割に警告を出すか。参考の例）
 SHARES: Tuple[float, ...] = (0.10, 0.25, 0.50)
-#: 警告の出た取引を数え上げる点（頻度の表は同じ点の場面が多く、線をまたぐ組をまとめて数えることになるので、入れない）
+#: 警告の出た取引を数え上げる点（頻度の表・残りの日数は同じ点の場面が多く、線をまたぐ組をまとめて数えることになるので、入れない）
 WARN_SCORES: Tuple[str, ...] = ("model", "gain", "rough", "noup", "dist")
 #: 判定の線
 Z = E8.Z                      # 判定 b・c、読み
@@ -491,11 +495,13 @@ def risk_table(T, plan: List[Dict], scene: np.ndarray, key: str = "past_set", lo
 
 
 def score_tables(T, model: np.ndarray, noup: np.ndarray, table: np.ndarray) -> Dict[str, np.ndarray]:
-    """点の表（名前 → (行, HOLD − 1)。高いほど危ない）。model・noup = 型の大負けの確率、table = 頻度の表。"""
+    """点の表（名前 → (行, HOLD − 1)。高いほど危ない）。model・noup = 型の大負けの確率、table = 頻度の表、days = 残りの日数。"""
     shape = np.asarray(T.gain).shape
+    left = (HOLD - np.arange(1, HOLD)).astype(float)
     return {"model": np.asarray(model, dtype=float), "gain": -np.asarray(T.gain, dtype=float),
             "rough": np.broadcast_to(np.asarray(T.s, dtype=float)[:, None], shape).copy(),
-            "noup": np.asarray(noup, dtype=float), "dist": dist_score(T), "table": np.asarray(table, dtype=float)}
+            "noup": np.asarray(noup, dtype=float), "dist": dist_score(T), "table": np.asarray(table, dtype=float),
+            "days": np.broadcast_to(left[None, :], shape).copy()}
 
 
 # --------------------------------------------------------------------------- 順位の当たり具合（AUC）
@@ -654,7 +660,7 @@ def _z(diff: float, se: float) -> float:
 
 def risk_block(scores: Dict[str, np.ndarray], y: np.ndarray, month: np.ndarray, trade: np.ndarray, reach: np.ndarray,
                wait: np.ndarray, gb: np.ndarray, db: np.ndarray, shares: Sequence[float] = SHARES, reps: int = N_BOOT,
-               seed: int = BOOT_SEED, main: str = "model") -> Dict:
+               seed: int = BOOT_SEED, main: str = "model", period: Optional[np.ndarray] = None) -> Dict:
     """
     1つの対象・1つの場面の種類（プラスの場面、など）の集計。どの配列も場面（または取引）ごと。
       scores  点（名前 → 配列。高いほど危ない。main が型）、y = 大負けで終わったか、month = 選定日の月、trade = 取引の番号、
@@ -667,6 +673,8 @@ def risk_block(scores: Dict[str, np.ndarray], y: np.ndarray, month: np.ndarray, 
       cap_diff[割合][相手]  捕まえた割合の差（型 − 相手）と、引き直しの標準誤差（線は引き直しごとに引き直す）
       within[そろえ方][点]  含み益の帯（gain）・含み益の帯 × 日の帯（cell）をそろえた順位の当たり具合と、50% との差 ÷ 標準誤差
       within_diff[そろえ方][相手]  そろえた順位の当たり具合の差（型 − 相手）
+      months・event_months・top3    月の数・大負けの場面のある月の数・大負けの場面の多い 3つの月が占める割合（%）
+      periods・period_ups（period を渡したとき）  半年の期間ごとの順位の当たり具合と、型が相手を上回った期間の数 [上回った, 比べられた]
     """
     y = np.asarray(y, dtype=bool)
     n = len(y)
@@ -680,6 +688,8 @@ def risk_block(scores: Dict[str, np.ndarray], y: np.ndarray, month: np.ndarray, 
     mi, M = month_index(month)
     W = boot_weights(M, reps, seed)
     pos_m, neg_m = np.bincount(mi[y], minlength=M).astype(float), np.bincount(mi[~y], minlength=M).astype(float)
+    out["months"], out["event_months"] = int(M), int((pos_m > 0).sum())
+    out["top3"] = float(np.sort(pos_m)[::-1][:3].sum() / pos_m.sum() * 100.0)
     infl, boots = {}, {}
     for name in names:
         a, inf = auc_infl(scores[name], y)
@@ -733,6 +743,17 @@ def risk_block(scores: Dict[str, np.ndarray], y: np.ndarray, month: np.ndarray, 
             d = out["within"][kind][main]["auc"] - out["within"][kind][name]["auc"]
             se = cluster_se(inf_w[main] - inf_w[name], month)
             out["within_diff"][kind][name] = {"diff": d, "se": se, "z": _z(d, se)}
+    if period is not None:
+        period = np.asarray(period)
+        out["periods"] = []
+        for per in sorted(set(period.tolist())):
+            m = period == per
+            both = bool(y[m].any() and not y[m].all())
+            out["periods"].append({"period": per, "n": int(m.sum()), "events": int(y[m].sum()),
+                                   "event_trades": int(len(np.unique(np.asarray(trade)[m & y]))),
+                                   "auc": {name: auc_infl(scores[name][m], y[m])[0] for name in names} if both else {}})
+        rows = [r["auc"] for r in out["periods"] if r["auc"]]
+        out["period_ups"] = {name: [int(sum(r[main] > r[name] for r in rows)), int(len(rows))] for name in names if name != main}
     return out
 
 
@@ -743,7 +764,7 @@ def scene_block(T, rows: np.ndarray, scene: np.ndarray, scores: Dict[str, np.nda
     y = event_of(T, loss)[i]
     sc = {name: np.asarray(v, dtype=float)[i, j] for name, v in scores.items()}
     return risk_block(sc, y, T.month[i], i, T.hit_day[i] <= HOLD, T.R[i, 0], gain_band(T.gain[i, j]), E8.band_of(j + 1),
-                      shares, reps, seed)
+                      shares, reps, seed, period=T.period[i])
 
 
 def trade_block(T, rows: np.ndarray, scene: np.ndarray, scores: Dict[str, np.ndarray], loss: float = LOSS,
@@ -754,7 +775,7 @@ def trade_block(T, rows: np.ndarray, scene: np.ndarray, scores: Dict[str, np.nda
     k1 = E8.first_day(scene[idx])
     sc = {name: np.asarray(v, dtype=float)[idx, k1 - 1] for name, v in scores.items()}
     return risk_block(sc, event_of(T, loss)[idx], T.month[idx], idx, T.hit_day[idx] <= HOLD, T.R[idx, 0],
-                      gain_band(T.gain[idx, k1 - 1]), E8.band_of(k1), shares, reps, seed)
+                      gain_band(T.gain[idx, k1 - 1]), E8.band_of(k1), shares, reps, seed, period=T.period[idx])
 
 
 # --------------------------------------------------------------------------- 確率の当たり具合・数え上げ（参考）
@@ -1109,6 +1130,13 @@ def _report_block(title: str, b: Dict, full: bool = True) -> None:
         f"{SCORE_JA[s]} {_auc(a['auc'])}（±{_pt(a['se']).lstrip('+')}）" for s, a in b["auc"].items()))
     log("      差（型 − 相手）: " + " / ".join(
         f"{SCORE_JA[r]} {_diff_text(d)}{'【判定】' if r in RIVALS else ''}" for r, d in b["diff"].items()))
+    log(f"      月: {b['months']}か月のうち、大負けの場面のある月は {b['event_months']}か月。大負けの場面の多い 3つの月で、大負けの場面の "
+        f"{_pct(b['top3'])}")
+    if b.get("periods"):
+        log("      期間ごとの順位の当たり具合（型 / " + " / ".join(SCORE_JA[r] for r in RIVALS) + "。かっこは大負けの取引の数）: " + "・".join(
+            f"{r['period']} " + (" / ".join(_auc(r["auc"][s]) for s in ("model",) + RIVALS) if r["auc"] else "—")
+            + f"（{r['event_trades']}件）" for r in b["periods"]))
+        log("      型が相手を上回った期間: " + " / ".join(f"{SCORE_JA[r]} {u[0]}/{u[1]}" for r, u in b["period_ups"].items()))
     for key, by in b["cap"].items():
         log(f"      警告を場面の {float(key) * 100:g}% に出したとき（{by['model']['flagged']:,.0f}個）の、捕まえた割合 / 警告の出た場面のうち"
             f"大負けで終わった割合 / 待てば届いた割合:")
@@ -1350,7 +1378,9 @@ def ruler(n: int, workers: int, pairs: int = RULER_PAIRS, reps: int = RULER_BOOT
             w["parts"][r]["se_lin"] = float(np.nanmean(g(f"selin_{r}")))
             w["parts"][r]["se_boot"] = float(np.nanmean(g(f"seboot_{r}")))
         out["worlds"][str(wi)] = w
-        note(f"{name}: 済")
+        note(f"{name}: 済。標準誤差 ÷ 散らばり = " + "・".join(f"{r} {w['parts'][r]['ratio']:.2f}" for r in RIVALS + ("twin",))
+             + f"・同じ良さの点どうしで 2倍を超えた {w['parts']['twin']['up'] + w['parts']['twin']['down']:.0f}%・判定 "
+             + " / ".join(f"{t} {c}回" for t, c in w["texts"].items()))
     ratios = [w["parts"][r]["ratio"] for w in out["worlds"].values() for r in RIVALS + ("twin",)]
     out["min_ratio"] = float(np.nanmin(ratios)) if len(ratios) else float("nan")
     out["pass_se"] = bool(out["min_ratio"] >= RULER_SE_RATIO)

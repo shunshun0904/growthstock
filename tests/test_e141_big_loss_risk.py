@@ -115,9 +115,9 @@ class TestDecided(unittest.TestCase):
             self.assertAlmostEqual(c, np.log(1.0 + v / 100.0))
 
     def test_scores_and_lines(self):
-        self.assertEqual([k for k, _ in M.SCORES], ["model", "gain", "rough", "noup", "dist", "table"])
+        self.assertEqual([k for k, _ in M.SCORES], ["model", "gain", "rough", "noup", "dist", "table", "days"])
         self.assertEqual(M.RIVALS, ("gain", "rough"))
-        self.assertEqual(M.READS, ("noup", "dist", "table"))
+        self.assertEqual(M.READS, ("noup", "dist", "table", "days"))
         self.assertEqual(M.WARN_SCORES, ("model", "gain", "rough", "noup", "dist"))
         self.assertEqual(M.SHARES, (0.10, 0.25, 0.50))
         self.assertEqual((M.Z, M.Z_CELL, M.TOL, M.MIN_EVENTS), (2.0, 4.0, 0.02, 30))
@@ -294,6 +294,9 @@ class TestScores(unittest.TestCase):
         self.assertTrue((sc["rough"][1] == 0.04).all() and (sc["rough"][0] == 0.02).all())
         np.testing.assert_array_equal(sc["dist"], M.dist_score(T))
         self.assertTrue((sc["model"] == 0.1).all() and (sc["noup"] == 0.2).all() and (sc["table"] == 0.3).all())
+        # 残りの日数: 1日目は 19、19日目は 1（どの取引も同じ）
+        self.assertEqual(sc["days"][0].tolist(), list(range(19, 0, -1)))
+        np.testing.assert_array_equal(sc["days"][0], sc["days"][1])
 
 
 class TestAuc(unittest.TestCase):
@@ -500,6 +503,29 @@ class TestBlocks(unittest.TestCase):
             # 2つの標準誤差は同じ大きさ（作りが違うので、ぴったりは合わない）
             self.assertLess(abs(np.log(d["se_boot"] / d["se_lin"])), 0.5)
         self.assertGreater(b["diff"]["rough"]["z"], 2.0)
+        # 月の数・大負けの場面のある月・多い 3つの月が占める割合
+        ev = np.array([y[month == m].sum() for m in np.unique(month)])
+        self.assertEqual((b["months"], b["event_months"]), (len(ev), int((ev > 0).sum())))
+        self.assertAlmostEqual(b["top3"], np.sort(ev)[::-1][:3].sum() / ev.sum() * 100.0)
+        self.assertNotIn("periods", b)
+
+    def test_risk_block_periods(self):
+        sc, y, month, trade, reach, wait, gb, db = block_inputs()
+        period = np.where(month < 6, "A", np.where(month < 11, "B", "C")).astype(object)
+        y2 = y & (period != "C")                                # C の期間には大負けが無い
+        b = M.risk_block(sc, y2, month, trade, reach, wait, gb, db, reps=10, seed=3, period=period)
+        self.assertEqual([r["period"] for r in b["periods"]], ["A", "B", "C"])
+        self.assertEqual(sum(r["n"] for r in b["periods"]), 600)
+        self.assertEqual(sum(r["events"] for r in b["periods"]), int(y2.sum()))
+        for r in b["periods"][:2]:
+            m = period == r["period"]
+            for name in sc:
+                self.assertAlmostEqual(r["auc"][name], brute_auc(sc[name][m], y2[m]))
+            self.assertEqual(r["event_trades"], len(np.unique(trade[m & y2])))
+        self.assertEqual(b["periods"][2]["auc"], {})          # 比べられない期間
+        for name in ("gain", "rough"):
+            ups = sum(r["auc"]["model"] > r["auc"][name] for r in b["periods"][:2])
+            self.assertEqual(b["period_ups"][name], [ups, 2])
 
     def test_risk_block_capture(self):
         sc, y, month, trade, reach, wait, gb, db = block_inputs()
@@ -807,7 +833,8 @@ class TestRunAndReport(unittest.TestCase):
     def test_structure(self):
         res = result()
         d = res["decided"]
-        self.assertEqual((d["judged"], d["loss"], d["rivals"], d["reads"]), (M.JUDGED, -10.0, ["gain", "rough"], ["noup", "dist", "table"]))
+        self.assertEqual((d["judged"], d["loss"], d["rivals"], d["reads"]),
+                         (M.JUDGED, -10.0, ["gain", "rough"], ["noup", "dist", "table", "days"]))
         self.assertEqual(d["shares"], [0.1, 0.25, 0.5])
         self.assertEqual(len(res["periods"]), 3)
         for key in ("scene", "trade", "calib", "warn", "events"):
@@ -822,7 +849,7 @@ class TestRunAndReport(unittest.TestCase):
         self.assertEqual(set(res["others"]), {"big5", "big15"})
         blk = res["scene"][NEAR_SET]["plus"]
         self.assertEqual(set(blk["auc"]), {k for k, _ in M.SCORES})
-        self.assertEqual(set(blk["diff"]), {"gain", "rough", "noup", "dist", "table"})
+        self.assertEqual(set(blk["diff"]), {"gain", "rough", "noup", "dist", "table", "days"})
         self.assertEqual(set(res["warn"][NEAR_SET]["0.25"]), set(M.WARN_SCORES))
         c = res["counts"]["sets"][NEAR_SET]
         self.assertEqual(c["plus"]["scenes"], blk["n"])
@@ -830,6 +857,9 @@ class TestRunAndReport(unittest.TestCase):
         e = res["events"][NEAR_SET]
         self.assertEqual(e["events_with_plus"], blk["event_trades"])
         self.assertEqual(e["events"], e["events_with_plus"] + e["events_without_plus"])
+        self.assertEqual([r["period"] for r in blk["periods"]], res["periods"])
+        self.assertEqual(sum(r["events"] for r in blk["periods"]), blk["events"])
+        self.assertEqual(set(blk["period_ups"]), {"gain", "rough", "noup", "dist", "table", "days"})
         self.assertEqual(res["trade"][NEAR_SET]["n"], blk["trades"])
         self.assertEqual(res["trade"][NEAR_SET]["events"], blk["event_trades"])
         # 大負けの線を緩めるほど、大負けの場面は多い
@@ -843,7 +873,7 @@ class TestRunAndReport(unittest.TestCase):
         self.assertEqual(v["text"], M.judge(blk)["text"])
         self.assertTrue(v["text"] in {"簡単な目安より当たる", "簡単な目安に負ける", "簡単な目安より当たるとは言えない"}
                         or v["text"].startswith("判定できない"))
-        self.assertEqual(set(v["reads"]), {"noup", "dist", "table"})
+        self.assertEqual(set(v["reads"]), {"noup", "dist", "table", "days"})
         self.assertEqual(set(v["top"]), {"gain", "rough"})
         for r in M.READS:
             self.assertEqual(v["reads"][r], bool(blk["diff"][r]["z"] > M.Z))
@@ -892,7 +922,8 @@ class TestRunAndReport(unittest.TestCase):
         text = buf.getvalue()
         for word in ("■ 1. 大負けで終わった取引の数", "■ 2. 判定", "■ 3. 警告の出た取引の数え上げ", "■ 4. 確率の当たり具合", "■ 5. 参考の対象・場面",
                      "■ 6. 取引の単位の読み", "■ 7. 大負けの線を変えたとき", "■ 8. 期間ごとに決めた数", "【判定】", "判定: 「",
-                     "含み益の帯 × 日の帯をそろえた、型の順位の当たり具合"):
+                     "含み益の帯 × 日の帯をそろえた、型の順位の当たり具合", "期間ごとの順位の当たり具合", "型が相手を上回った期間",
+                     "大負けの場面のある月"):
             self.assertIn(word, text)
         dump = json.dumps(E134._plain(res), ensure_ascii=False)
         for blob in (text, dump):
@@ -903,7 +934,7 @@ class TestRunAndReport(unittest.TestCase):
     def test_brief(self):
         b = M.brief(result())
         for k in ("text", "ok", "n", "events", "event_trades", "rate", "auc_model", "auc_gain", "auc_rough", "d_gain", "se_gain", "z_gain",
-                  "d_rough", "z_rough", "d_noup", "d_dist", "d_table", "cap_gain", "capture_model", "calib_bad"):
+                  "d_rough", "z_rough", "d_noup", "d_dist", "d_table", "d_days", "cap_gain", "capture_model", "calib_bad"):
             self.assertIn(k, b)
 
 
@@ -915,7 +946,7 @@ class TestRulerAndSelfcheck(unittest.TestCase):
         self.assertEqual(list(out["worlds"]), ["0"])
         self.assertEqual((out["n"], out["trades"]), (2, 2500))
         w = out["worlds"]["0"]
-        self.assertEqual(set(w["parts"]), {"gain", "rough", "noup", "dist", "table", "twin"})
+        self.assertEqual(set(w["parts"]), {"gain", "rough", "noup", "dist", "table", "days", "twin"})
         self.assertEqual(set(w["caps"]), set(w["parts"]))
         self.assertEqual(sum(w["texts"].values()), 2)
         for p in w["parts"].values():
