@@ -16,6 +16,8 @@
   大負けの取引が 30件に満たなければ「判定できない」
 - 一通り: 予測の印は、その後の結果を変えても変わらず、値動きを変えると変わる。予測の読み書き。型の予測の姿は結果を持たない。
   報告と集計に銘柄コードが出ない。物差しの確かめと部品の確かめが回る
+- 本番の入口: 作りものの世界に差し替えて、件数だけ → 型の予測の姿まで（予測を書く。集計は書かない）→ 本番（書いた予測を読む）
+  の順に通る。決めごとを変えると、書いた予測は読まない
 
   python3 -m unittest tests.test_e141_big_loss_risk
 """
@@ -28,6 +30,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from unittest import mock
 
 import numpy as np
 
@@ -788,6 +791,13 @@ class TestModels(unittest.TestCase):
         flip[0] = ~flip[0]
         sets2[NEAR_SET] = flip
         self.assertNotEqual(a, M.fingerprint(T, plan, sets2, **kw))
+        # 本番の入口（main）が渡す形: 数の並び（格子・自由度・線）と、名前の並び（型の出す数）。名前が変われば違う印
+        full = dict(pairs=M.N_PAIRS, pairs_all=M.PAIRS_ALL, seed=M.SIM_SEED, nus=E8.NUS, lam=E8.LAM, eta=E8.ETA,
+                    min_set=E8.MIN_PAST_SET, quant=list(M.QUANT), cuts=[c for _, c in M.LOG_CUTS])
+        b = M.fingerprint(T, plan, sets, **full)
+        self.assertEqual(b, M.fingerprint(T, plan, sets, **full))
+        self.assertNotEqual(b, M.fingerprint(T, plan, sets, **dict(full, quant=list(M.QUANT[:-1]))))
+        self.assertNotEqual(b, M.fingerprint(T, plan, sets, **dict(full, cuts=[c - 0.01 for _, c in M.LOG_CUTS])))
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "pred.npz")
             self.assertIsNone(M.load_pred(path, a))
@@ -936,6 +946,78 @@ class TestRunAndReport(unittest.TestCase):
         for k in ("text", "ok", "n", "events", "event_trades", "rate", "auc_model", "auc_gain", "auc_rough", "d_gain", "se_gain", "z_gain",
                   "d_rough", "z_rough", "d_noup", "d_dist", "d_table", "d_days", "cap_gain", "capture_model", "calib_bad"):
             self.assertIn(k, b)
+
+
+class TestMainPath(unittest.TestCase):
+    """本番の入口（main）を、作りものの世界と粗い格子に差し替えて通す: --check-only → --check-model → 本番（書いた予測を読む）。"""
+
+    def test_check_only_check_model_then_run(self):
+        T, plan, sets = world()
+        info = {"paths": {"rows": len(T) + 3, "ok": len(T)}, "same_as_live_track": len(T),
+                "no_scale": int((~np.isfinite(T.s)).sum()), "first": "2023-01-02", "last": "2024-12-31"}
+        calls = []
+        real_predict = M.predict
+
+        def small_predict(T, plan, sets, workers=1, pairs=M.N_PAIRS, note=E._quiet):
+            calls.append(pairs)
+            return real_predict(T, plan, sets, workers=1, pairs=pairs, pairs_all=100, note=note, **KW)
+
+        def call(*args):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = M.main(list(args))
+            return code, buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(M, "load_real", lambda data_dir: (T, plan, sets, info)), \
+                mock.patch.object(M, "predict", small_predict):
+            out = os.path.join(d, "e141.json")
+            base = ("--data-dir", d, "--pairs", "200", "--boot", "40", "--out", out)
+            # 件数だけ: 型は回さない。何も書かない
+            code, text = call(*base, "--check-only")
+            self.assertEqual(code, 0)
+            self.assertIn("確かめだけ。型は回していない", text)
+            self.assertEqual((calls, os.listdir(d)), ([], []))
+            # 型の予測の姿まで: 予測を書く。集計（その後の結果）は書かない
+            code, text = call(*base, "--check-model")
+            self.assertEqual(code, 0)
+            self.assertEqual(calls, [200])
+            self.assertIn("型の予測の姿", text)
+            self.assertIn("型の予測の姿まで。その後の結果は出していない", text)
+            for word in ("■ 1.", "■ 2.", "判定: 「", "捕まえた割合", "大負けで終わった"):
+                self.assertNotIn(word, text)
+            self.assertEqual(sorted(os.listdir(d)), ["e141_model.json", "e141_pred.npz"])
+            with open(os.path.join(d, "e141_model.json"), encoding="utf-8") as fh:
+                model = json.load(fh)
+            self.assertEqual(set(model), {"shape", "fit", "counts", "mark", "same_as_e140"})
+            self.assertIsNone(model["same_as_e140"])          # 実験140 の集計が無い置き場
+            self.assertEqual(len(model["mark"]), 64)
+            # 本番: 書いておいた予測を読む（型は回し直さない）。集計を書く
+            code, text = call(*base)
+            self.assertEqual(code, 0)
+            self.assertEqual(calls, [200])
+            self.assertIn("書いておいた型の予測を読んだ", text)
+            for word in ("■ 1. 大負けで終わった取引の数", "■ 2. 判定", "■ 8. 期間ごとに決めた数", "判定: 「"):
+                self.assertIn(word, text)
+            with open(out, encoding="utf-8") as fh:
+                res = json.load(fh)
+            for key in ("decided", "verdict", "scene", "trade", "calib", "warn", "others", "shape", "same_as_e140", "population"):
+                self.assertIn(key, res)
+            self.assertEqual(res["decided"]["boot"], 40)
+            self.assertEqual(res["shape"], model["shape"])
+            self.assertIn(f"判定: 「{res['verdict']['text']}」", text)
+            # 同じ予測から、じかに回した集計と同じ判定・同じ数
+            direct = M.run(T, plan, sets, M.load_pred(os.path.join(d, "e141_pred.npz"), model["mark"]), reps=40)
+            self.assertEqual(res["verdict"]["text"], direct["verdict"]["text"])
+            blk, ref = res["scene"][NEAR_SET]["plus"], direct["scene"][NEAR_SET]["plus"]
+            self.assertEqual((blk["n"], blk["events"]), (ref["n"], ref["events"]))
+            for r in M.RIVALS:
+                self.assertAlmostEqual(blk["diff"][r]["diff"], ref["diff"][r]["diff"], places=12)
+                self.assertAlmostEqual(blk["diff"][r]["se"], ref["diff"][r]["se"], places=12)
+            # 決めごと（乱数の対の数）を変えると、書いておいた予測は読まない（回し直す）
+            code, text = call("--data-dir", d, "--pairs", "150", "--boot", "40", "--out", out)
+            self.assertEqual(code, 0)
+            self.assertEqual(calls, [200, 150])
+            self.assertIn("型の予測を出して書いた", text)
 
 
 class TestRulerAndSelfcheck(unittest.TestCase):

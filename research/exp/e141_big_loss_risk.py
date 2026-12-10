@@ -907,6 +907,15 @@ def predict(T, plan: List[Dict], sets: Dict[str, np.ndarray], judged: str = JUDG
     return run_models(T, plan, need, pr, nus, lam, eta, workers, seed, min_set, note)
 
 
+def _kw_plain(v):
+    """印に入れる決めごとを、JSON に書ける形にする（数の並びは float の並び。名前の並びはそのまま）。"""
+    if isinstance(v, np.ndarray):
+        return [float(x) for x in v.ravel()]
+    if isinstance(v, (tuple, list)):
+        return [x if isinstance(x, str) else float(x) for x in v]
+    return v
+
+
 def fingerprint(T, plan: List[Dict], sets: Dict[str, np.ndarray], **kw) -> str:
     """予測の入れ物の印（取引の表・期間・対象・決めごとが同じなら同じ字。その後の結果そのものは入れない）。"""
     h = hashlib.sha256()
@@ -919,8 +928,7 @@ def fingerprint(T, plan: List[Dict], sets: Dict[str, np.ndarray], **kw) -> str:
     for name in sorted(sets):
         h.update(name.encode())
         h.update(np.ascontiguousarray(np.asarray(sets[name], dtype=bool)).tobytes())
-    h.update(json.dumps({k: (list(map(float, v)) if isinstance(v, (tuple, list, np.ndarray)) else v) for k, v in sorted(kw.items())},
-                        sort_keys=True).encode())
+    h.update(json.dumps({k: _kw_plain(v) for k, v in sorted(kw.items())}, sort_keys=True).encode())
     return h.hexdigest()
 
 
