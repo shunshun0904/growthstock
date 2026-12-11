@@ -170,14 +170,46 @@ def valuation(samples: pd.DataFrame, data_dir: str = DATA_DIR,
 
 LVS_WINDOWS = (20, 60, 250)
 
+#: 同じ銘柄に同じ提出日の報告書が2件以上あるとき、lvs_ratio・lvs_ratio_chg にどれを使うか。
+#:   "asis"       いまの本番。提出日だけで並べた順の最後。並べ替えが安定でないので、生データの行の順番が
+#:                変わると選ばれる報告書が入れ替わり、過去の行の値も変わる（学習と予測の一致チェックの
+#:                lvs_ratio のずれ。2026-12-11 に確認。docs/DATA_TIMING.md）
+#:   "max_ratio"  保有割合（TotalShsRatio）がいちばん大きい報告書。同じ割合なら提出時刻（SubTime）、
+#:                それも同じなら書類番号（DocId）・前回の割合の順で最後のもの。行の順番によらない
+#:                （運用者の選択 2026-12-11「保有割合が一番大きいもの」）
+#: 本番は実験136 の結果を見て運用者が決めるまで "asis" のまま（運用者の選択「まず検証してから」）。
+#: 提出の件数（lvs_n_*）と提出日からの日数（lvs_days）は、どちらでも同じ。
+LVS_SAME_DAY = "asis"
+LVS_SAME_DAY_RULES = ("asis", "max_ratio")
 
-def large_volume(samples: pd.DataFrame, data_dir: str = DATA_DIR) -> pd.DataFrame:
+
+def _lvs_one_per_day(d: pd.DataFrame) -> pd.DataFrame:
+    """同じ銘柄・同じ提出日の報告書を1件に絞る（"max_ratio"）。行の順番によらず同じ1件を返す。"""
+    x = d.copy()
+    keys = {"_r": _num(x["TotalShsRatio"]) if "TotalShsRatio" in x.columns else np.nan,
+            "_t": (x["SubTime"].fillna("").astype(str) if "SubTime" in x.columns else ""),
+            "_id": (x["DocId"].fillna("").astype(str) if "DocId" in x.columns else ""),
+            "_l": (_num(x["TotalShsRatioLast"]) if "TotalShsRatioLast" in x.columns else np.nan)}
+    x = x.assign(**keys)
+    # 割合の欠けた報告書は前に並べる（値のある報告書を選ぶ）。複数の列で並べるときの並べ替えは安定
+    x = x.sort_values(["Code", "SubDate", "_r", "_t", "_id", "_l"], na_position="first")
+    x = x.drop_duplicates(["Code", "SubDate"], keep="last")
+    return x.drop(columns=list(keys)).sort_values("SubDate", kind="mergesort")
+
+
+def large_volume(samples: pd.DataFrame, data_dir: str = DATA_DIR,
+                 same_day: Optional[str] = None) -> pd.DataFrame:
     """
     直近の大量保有報告書の保有比率・前回比と、過去N日の提出回数。
 
     `TotalShsRatioLast` があるので「買い増したのか減らしたのか」が分かる。
     報告義務は5%超の取得・1%以上の増減なので、**提出そのものがイベント**。
+
+    same_day は同じ日に2件以上あるときの選び方（LVS_SAME_DAY_RULES）。None なら LVS_SAME_DAY。
     """
+    rule = LVS_SAME_DAY if same_day is None else same_day
+    if rule not in LVS_SAME_DAY_RULES:
+        raise ValueError(f"未知の選び方: {rule}（{LVS_SAME_DAY_RULES}）")
     d = _read("lvshld", data_dir)
     out = pd.DataFrame(index=samples.index)
     if not len(d) or "SubDate" not in d.columns:
@@ -195,7 +227,8 @@ def large_volume(samples: pd.DataFrame, data_dir: str = DATA_DIR) -> pd.DataFram
     left["Code"] = left["Code"].astype(str)
     keep = ["Code", "SubDate"] + [c for c in ("TotalShsRatio", "TotalShsRatioLast")
                                   if c in d.columns]
-    m = _asof(left, d[keep].rename(columns={"SubDate": "LvsDate"}), "LvsDate")
+    pick = _lvs_one_per_day(d) if rule == "max_ratio" else d
+    m = _asof(left, pick[keep].rename(columns={"SubDate": "LvsDate"}), "LvsDate")
     out["lvs_days"] = (pd.to_datetime(m["Date"]) - m["LvsDate"]).dt.days.to_numpy()
     if "TotalShsRatio" in m.columns:
         out["lvs_ratio"] = _num(m["TotalShsRatio"]).to_numpy() * 100.0

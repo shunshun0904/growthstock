@@ -486,5 +486,103 @@ class APIのROEは小数で来る(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+class 同じ日の大量保有報告書の選び方(unittest.TestCase):
+    """
+    同じ銘柄に同じ提出日の報告書が2件以上あるとき（生データの銘柄×提出日の約1割）。
+    "asis"（いまの本番）は並べ替えの偶然で選ぶので、行の順番が変わると値が変わる（2026-12-11 に確認）。
+    "max_ratio" は保有割合がいちばん大きい報告書を、行の順番によらず選ぶ（運用者の選択 2026-12-11）。
+    """
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _write(self, df):
+        df.to_parquet(os.path.join(self.dir, "lvshld.parquet"), index=False)
+
+    @staticmethod
+    def reports():
+        # 3/10 に3件（割合 5% / 12% / 8%）。前の報告は 2/01 に1件
+        return pd.DataFrame({
+            "DocId": ["S1", "S2", "S3", "S4"],
+            "Code": ["13010"] * 4,
+            "SubDate": [D("2024-02-01"), D("2024-03-10"), D("2024-03-10"), D("2024-03-10")],
+            "SubTime": ["10:00:00", "09:00:00", "15:00:00", "11:00:00"],
+            "TotalShsRatio": [0.0510, 0.0500, 0.1200, 0.0800],
+            "TotalShsRatioLast": [np.nan, 0.0400, 0.1000, 0.0700]})
+
+    def test_本番の既定はいまの作りのまま(self):
+        # 実験136 の結果を見て運用者が決めるまで変えない（運用者の選択「まず検証してから」）
+        self.assertEqual(EF.LVS_SAME_DAY, "asis")
+        self.assertIn("max_ratio", EF.LVS_SAME_DAY_RULES)
+
+    def test_保有割合のいちばん大きい報告書を行の順番によらず選ぶ(self):
+        s = samples(["2024-03-09", "2024-03-10", "2024-03-15"])
+        rng = np.random.default_rng(0)
+        for _ in range(6):
+            self._write(self.reports().sample(frac=1.0, random_state=int(rng.integers(1e6))))
+            out = EF.large_volume(s, self.dir, same_day="max_ratio")
+            self.assertAlmostEqual(out["lvs_ratio"].iloc[0], 5.10, places=6)
+            self.assertAlmostEqual(out["lvs_ratio"].iloc[1], 12.0, places=6)
+            self.assertAlmostEqual(out["lvs_ratio_chg"].iloc[1], 2.0, places=6)   # その報告書の前回の割合との差
+            self.assertAlmostEqual(out["lvs_ratio"].iloc[2], 12.0, places=6)
+            self.assertEqual(list(out["lvs_days"]), [37, 0, 5])
+
+    def test_件数と日数は選び方によらない(self):
+        self._write(self.reports())
+        s = samples(["2024-03-15"])
+        a = EF.large_volume(s, self.dir, same_day="asis")
+        b = EF.large_volume(s, self.dir, same_day="max_ratio")
+        for c in ("lvs_days", "lvs_n_20", "lvs_n_60", "lvs_n_250"):
+            self.assertEqual(a[c].iloc[0], b[c].iloc[0], c)
+        self.assertEqual(b["lvs_n_20"].iloc[0], 3)          # 同じ日の3件はすべて数える
+        self.assertEqual(b["lvs_n_60"].iloc[0], 4)
+
+    def test_同じ日が1件なら選び方によらず同じ値(self):
+        r = self.reports()
+        self._write(r[r["DocId"].isin(["S1", "S3"])])
+        s = samples(["2024-02-05", "2024-03-12"])
+        a = EF.large_volume(s, self.dir, same_day="asis")
+        b = EF.large_volume(s, self.dir, same_day="max_ratio")
+        pd.testing.assert_frame_equal(a, b)
+
+    def test_割合が同じなら提出時刻の遅いもの(self):
+        r = self.reports()
+        r.loc[r["DocId"] == "S4", "TotalShsRatio"] = 0.1200       # S3（15:00）と S4（11:00）が同じ 12%
+        for order in (r, r.iloc[::-1]):
+            self._write(order)
+            out = EF.large_volume(samples(["2024-03-12"]), self.dir, same_day="max_ratio")
+            self.assertAlmostEqual(out["lvs_ratio_chg"].iloc[0], 2.0, places=6)   # 15:00 の S3（前回 10%）
+
+    def test_割合の欠けた報告書は選ばない(self):
+        r = self.reports()
+        r.loc[r["DocId"] == "S3", "TotalShsRatio"] = np.nan
+        self._write(r)
+        out = EF.large_volume(samples(["2024-03-12"]), self.dir, same_day="max_ratio")
+        self.assertAlmostEqual(out["lvs_ratio"].iloc[0], 8.0, places=6)
+        r.loc[r["SubDate"] == D("2024-03-10"), "TotalShsRatio"] = np.nan   # その日が全部欠けていれば欠測
+        self._write(r)
+        out = EF.large_volume(samples(["2024-03-12"]), self.dir, same_day="max_ratio")
+        self.assertTrue(np.isnan(out["lvs_ratio"].iloc[0]))
+
+    def test_既定は呼んだ時点の設定を使う(self):
+        self._write(self.reports())
+        s = samples(["2024-03-12"])
+        keep = EF.LVS_SAME_DAY
+        try:
+            EF.LVS_SAME_DAY = "max_ratio"
+            out = EF.large_volume(s, self.dir)
+        finally:
+            EF.LVS_SAME_DAY = keep
+        self.assertAlmostEqual(out["lvs_ratio"].iloc[0], 12.0, places=6)
+
+    def test_知らない選び方は止める(self):
+        self._write(self.reports())
+        with self.assertRaises(ValueError):
+            EF.large_volume(samples(["2024-03-12"]), self.dir, same_day="latest")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
