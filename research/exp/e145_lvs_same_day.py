@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-実験136: 大量保有報告書の「同じ日に2件以上」の選び方を決めた直し（保有割合がいちばん大きい報告書）で、
+実験145: 大量保有報告書の「同じ日に2件以上」の選び方を決めた直し（保有割合がいちばん大きい報告書）で、
 木3モデル + ロジスティック回帰の探索（5分割 CV）・本番と同じ作りの out-of-fold・32窓がどう変わるか。
 
 経緯（2026-12-11）: 毎日の学習と予測の一致チェックで lvs_ratio のずれが許容（1.0%）を超え続けた（12/10 に
@@ -26,17 +26,17 @@ PR-AUC の C−A の平均を SE で割った z を出す。z > −2（下がっ
 エンバーゴ20営業日・種42）・窓のずらし 0/2/4か月 × 種3つの平均。logit は種1つ）。
 
 Actions の1回の上限（330分）に収まるよう、モデルを分けて回す。データセット（両方の腕）は1回目に作って
-research/_data/oof/e136_* に置き、以降の回はそれを使う（その間に増えた日のデータは混ぜない）。途中の結果も
+research/_data/oof/e145_* に置き、以降の回はそれを使う（その間に増えた日のデータは混ぜない）。途中の結果も
 同じ場所に置き、run-experiment のキャッシュで次の回に引き継ぐ。表は、結果のそろったモデルをすべて出す。
-    exp=e136_lvs_same_day.py args="--algos lgbm,logit"
-    exp=e136_lvs_same_day.py args="--algos xgb"
-    exp=e136_lvs_same_day.py args="--algos cat"
+    exp=e145_lvs_same_day.py args="--algos lgbm,logit"
+    exp=e145_lvs_same_day.py args="--algos xgb"
+    exp=e145_lvs_same_day.py args="--algos cat"
 
 本番の設定（research/lgbm_params.json、research/multi_params.json、extra_features.LVS_SAME_DAY）には書かない。
 公開ログには件数・割合・日付・精度だけを出す（銘柄ごとの値は出さない）。
 
 試運転:
-    python3 research/exp/e136_lvs_same_day.py --algos logit --n-trials 2 --shifts 0
+    python3 research/exp/e145_lvs_same_day.py --algos logit --n-trials 2 --shifts 0
 """
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def log(msg: str) -> None:
 
 
 def path(name: str) -> str:
-    return os.path.join(OOF_DIR, f"e136_{name}")
+    return os.path.join(OOF_DIR, f"e145_{name}")
 
 
 def params_hash(p: dict) -> str:
@@ -453,7 +453,7 @@ def short(p: dict) -> str:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="実験136: 大量保有の同じ日の選び方を決めた直しの前後")
+    ap = argparse.ArgumentParser(description="実験145: 大量保有の同じ日の選び方を決めた直しの前後")
     ap.add_argument("--algos", default=",".join(ALGOS), help="この回に計算するモデル")
     ap.add_argument("--n-trials", type=int, default=50)
     ap.add_argument("--shifts", default="0,2,4")
@@ -467,7 +467,7 @@ def main(argv=None) -> int:
     cols = F.columns(F.DEFAULT_PRESET)
 
     print("=" * 78)
-    print("実験136 大量保有の同じ日の選び方（保有割合がいちばん大きい報告書）の前後（5分割 CV の探索 + OOF + 32窓）")
+    print("実験145 大量保有の同じ日の選び方（保有割合がいちばん大きい報告書）の前後（5分割 CV の探索 + OOF + 32窓）")
     print(f"  列: {F.DEFAULT_PRESET} {len(cols)}列 指紋 {F.signature(cols)} / 本番の既定 {EX.LVS_SAME_DAY}")
     for arm in ARMS:
         print(f"  {LABELS[arm]}")
@@ -494,7 +494,7 @@ def main(argv=None) -> int:
         if a in algos:
             log(f"[{a}] {time.time()-t0:.0f}秒")
     report(results, shifts, diff)
-    log(f"記録: {OOF_DIR}/e136_*")
+    log(f"記録: {OOF_DIR}/e145_*")
     return 0
 
 
