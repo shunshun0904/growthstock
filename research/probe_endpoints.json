@@ -64,7 +64,7 @@
       "url": "https://raw.githubusercontent.com/J-Quants/jquants-api-client-python/main/jquantsapi/constants.py",
       "status": 200,
       "found": 0,
-      "bytes": 15041
+      "bytes": 15569
     },
     {
       "url": "https://raw.githubusercontent.com/J-Quants/jquants-api-client-R/main/R/api.R",
@@ -76,31 +76,31 @@
       "url": "https://api.github.com/repos/J-Quants/jquants-api-client-python/git/trees/main?recursive=1",
       "status": 200,
       "found": 7,
-      "bytes": 10497
+      "bytes": 10498
     },
     {
       "url": "https://api.github.com/orgs/J-Quants/repos?per_page=100",
       "status": 200,
       "found": 0,
-      "bytes": 54575
+      "bytes": 54578
     },
     {
       "url": "https://jpx.gitbook.io/j-quants-ja/llms.txt",
       "status": 200,
       "found": 0,
-      "bytes": 11154
+      "bytes": 8519
     },
     {
       "url": "https://jpx.gitbook.io/j-quants-ja/llms-full.txt",
       "status": 200,
       "found": 0,
-      "bytes": 11154
+      "bytes": 8519
     },
     {
       "url": "https://jpx-jquants.com/llms.txt",
-      "status": 403,
+      "status": 200,
       "found": 0,
-      "bytes": 0
+      "bytes": 17562
     },
     {
       "url": "https://api.jquants.com/v2/openapi.json",
@@ -124,7 +124,7 @@
       "url": "https://jpx.gitbook.io/j-quants-ja/api-reference",
       "status": 200,
       "found": 0,
-      "bytes": 11154
+      "bytes": 8519
     },
     {
       "url": "J-Quants/JQuantsR/LICENSE.md",
@@ -220,7 +220,7 @@
       "url": "J-Quants/jquants-api-client-python/README.md",
       "status": 200,
       "found": 0,
-      "bytes": 5897
+      "bytes": 6003
     },
     {
       "url": "J-Quants/jquants-api-client-python/examples/20260119-007-jquants-api-v2-starter.ipynb",
@@ -298,7 +298,7 @@
       "url": "J-Quants/jquants-api-client-python/jquantsapi/apis/v2/markets.py",
       "status": 200,
       "found": 6,
-      "bytes": 8548
+      "bytes": 10502
     },
     {
       "url": "J-Quants/jquants-api-client-python/jquantsapi/apis/v2/td.py",
@@ -310,19 +310,19 @@
       "url": "J-Quants/jquants-api-client-python/jquantsapi/client_v2.py",
       "status": 200,
       "found": 1,
-      "bytes": 58430
+      "bytes": 60230
     },
     {
       "url": "J-Quants/jquants-api-client-python/jquantsapi/constants.py",
       "status": 200,
       "found": 0,
-      "bytes": 15041
+      "bytes": 15569
     },
     {
       "url": "J-Quants/jquants-api-client-python/jquantsapi/enums.py",
       "status": 200,
       "found": 20,
-      "bytes": 1884
+      "bytes": 1882
     },
     {
       "url": "J-Quants/jquants-api-client-python/tests/__init__.py",
@@ -333,8 +333,8 @@
     {
       "url": "J-Quants/jquants-api-client-python/tests/test_client_v2.py",
       "status": 200,
-      "found": 8,
-      "bytes": 44170
+      "found": 9,
+      "bytes": 54384
     },
     {
       "url": "J-Quants/jquants-api-jvm/.circleci/config.yml",
@@ -624,17 +624,89 @@
     },
     {
       "path": "/derivatives/bars/daily/futures",
-      "kind": "PLAN",
-      "shape": "なし",
-      "status": 403,
-      "msg": "This API is not available on your subscription.  If you want more data, please check other plans:https://jpx-jquants.com/#dataset"
+      "kind": "OK",
+      "shape": "date",
+      "status": 200,
+      "msg": "This API requires at least 1 parameter as follows; 'date'.",
+      "rows": 103,
+      "keys": [
+        "AC",
+        "AH",
+        "AL",
+        "AO",
+        "C",
+        "CCMFlag",
+        "CM",
+        "Code",
+        "Date",
+        "EC",
+        "EH",
+        "EL",
+        "EO",
+        "EmMrgnTrgDiv",
+        "H",
+        "L",
+        "LTD",
+        "MC",
+        "MH",
+        "ML",
+        "MO",
+        "O",
+        "OI",
+        "ProdCat",
+        "SQD",
+        "Settle",
+        "Va",
+        "Vo",
+        "VoOA"
+      ]
     },
     {
       "path": "/derivatives/bars/daily/options",
-      "kind": "PLAN",
-      "shape": "なし",
-      "status": 403,
-      "msg": "This API is not available on your subscription.  If you want more data, please check other plans:https://jpx-jquants.com/#dataset"
+      "kind": "OK",
+      "shape": "date",
+      "status": 200,
+      "msg": "This API requires at least 1 parameter as follows; 'date'.",
+      "rows": 9128,
+      "keys": [
+        "AC",
+        "AH",
+        "AL",
+        "AO",
+        "BaseVol",
+        "C",
+        "CCMFlag",
+        "CM",
+        "Code",
+        "Date",
+        "EC",
+        "EH",
+        "EL",
+        "EO",
+        "EmMrgnTrgDiv",
+        "H",
+        "IR",
+        "IV",
+        "L",
+        "LTD",
+        "MC",
+        "MH",
+        "ML",
+        "MO",
+        "O",
+        "OI",
+        "PCDiv",
+        "ProdCat",
+        "SQD",
+        "Settle",
+        "Strike",
+        "Theo",
+        "UndSSO",
+        "UnderPx",
+        "Va",
+        "Vo",
+        "VoOA"
+      ]
     },
     {
       "path": "/derivatives/futures",
@@ -728,6 +800,19 @@
       "msg": "This API requires at least 1 parameter as follows; 'date','code'.",
       "rows": 4359,
       "keys": [
+        "AAdjC",
+        "AAdjH",
+        "AAdjL",
+        "AAdjO",
+        "AAdjVo",
+        "AC",
+        "AH",
+        "AL",
+        "ALL",
+        "AO",
+        "AUL",
+        "AVa",
+        "AVo",
         "AdjC",
         "AdjFactor",
         "AdjH",
@@ -741,33 +826,64 @@
         "H",
         "L",
         "LL",
-        "MktCap",
-        "O",
-        "UL",
-        "Va",
-        "Vo"
+        "MAdjC",
+        "MAdjH",
+        "MAdjL",
+        "MAdjO",
+        "MAdjVo",
+        "MC",
+        "MH",
+        "ML",
+        "MLL",
+        "MO",
+        "MUL",
+        "MVa",
+        "MVo",
+        "MktCap"
       ]
     },
     {
       "path": "/equities/bars/daily/am",
-      "kind": "PLAN",
+      "kind": "OK",
       "shape": "なし",
-      "status": 403,
-      "msg": "This API is not available on your subscription.  If you want more data, please check other plans:https://jpx-jquants.com/#dataset"
+      "status": 200,
+      "rows": 4465,
+      "keys": [
+        "Code",
+        "Date",
+        "MC",
+        "MH",
+        "ML",
+        "MO",
+        "MVa",
+        "MVo"
+      ]
     },
     {
       "path": "/equities/bars/minute",
-      "kind": "PLAN",
-      "shape": "なし",
-      "status": 403,
-      "msg": "This API is not available on your subscription.  If you want more data, please check other plans:https://jpx-jquants.com/#dataset"
+      "kind": "OK",
+      "shape": "code",
+      "status": 200,
+      "msg": "Your subscription covers the following dates: 2024-12-12 ~ . If you want more data, please check other plans:https://jpx-jquants.com/#dataset",
+      "rows": 31500,
+      "keys": [
+        "C",
+        "Code",
+        "Date",
+        "H",
+        "L",
+        "O",
+        "Time",
+        "Va",
+        "Vo"
+      ]
     },
     {
       "path": "/equities/earnings-calendar",
       "kind": "OK",
       "shape": "なし",
       "status": 200,
-      "rows": 1,
+      "rows": 3,
       "keys": [
         "CoName",
         "Code",
@@ -783,7 +899,7 @@
       "kind": "OK",
       "shape": "なし",
       "status": 200,
-      "rows": 2377,
+      "rows": 3525,
       "keys": [
         "BankBal",
         "BankBuy",
@@ -832,7 +948,7 @@
       "kind": "OK",
       "shape": "なし",
       "status": 200,
-      "rows": 4450,
+      "rows": 4465,
       "keys": [
         "CoName",
         "CoNameEn",
@@ -915,10 +1031,19 @@
     },
     {
       "path": "/fins/details",
-      "kind": "PLAN",
-      "shape": "なし",
-      "status": 403,
-      "msg": "This API is not available on your subscription.  If you want more data, please check other plans:https://jpx-jquants.com/#dataset"
+      "kind": "OK",
+      "shape": "date",
+      "status": 200,
+      "msg": "This API requires at least 1 parameter as follows; 'date','code'.",
+      "rows": 593,
+      "keys": [
+        "Code",
+        "DiscDate",
+        "DiscNo",
+        "DiscTime",
+        "DocType",
+        "FS"
+      ]
     },
     {
       "path": "/fins/disclosure",
@@ -929,10 +1054,36 @@
     },
     {
       "path": "/fins/dividend",
-      "kind": "PLAN",
-      "shape": "なし",
-      "status": 403,
-      "msg": "This API is not available on your subscription.  If you want more data, please check other plans:https://jpx-jquants.com/#dataset"
+      "kind": "OK",
+      "shape": "date",
+      "status": 200,
+      "msg": "This API requires at least 1 parameter as follows; 'date','code'.",
+      "rows": 1277,
+      "keys": [
+        "ActRecDate",
+        "BoardDate",
+        "CARefNo",
+        "Code",
+        "CommDivRate",
+        "CommSpecCode",
+        "DeemCapGains",
+        "DeemDiv",
+        "DistAmt",
+        "DivRate",
+        "ExDate",
+        "FRCode",
+        "IFCode",
+        "IFTerm",
+        "NetAssetDecRatio",
+        "PayDate",
+        "PubDate",
+        "PubTime",
+        "RecDate",
+        "RefNo",
+        "RetEarn",
+        "SpecDivRate",
+        "StatCode"
+      ]
     },
     {
       "path": "/fins/earnings-date",
@@ -1035,7 +1186,7 @@
       "shape": "date",
       "status": 200,
       "msg": "This API requires at least 1 parameter as follows; 'date','code'.",
-      "rows": 79,
+      "rows": 152,
       "keys": [
         "C",
         "Code",
@@ -1050,7 +1201,7 @@
       "kind": "OK",
       "shape": "なし",
       "status": 200,
-      "rows": 2441,
+      "rows": 4550,
       "keys": [
         "C",
         "Date",
@@ -1089,17 +1240,36 @@
     },
     {
       "path": "/markets/breakdown",
-      "kind": "PLAN",
-      "shape": "なし",
-      "status": 403,
-      "msg": "This API is not available on your subscription.  If you want more data, please check other plans:https://jpx-jquants.com/#dataset"
+      "kind": "OK",
+      "shape": "date",
+      "status": 200,
+      "msg": "This API requires at least 1 parameter as follows; 'date','code'.",
+      "rows": 4200,
+      "keys": [
+        "Code",
+        "Date",
+        "LongBuyVa",
+        "LongBuyVo",
+        "LongSellVa",
+        "LongSellVo",
+        "MrgnBuyCloseVa",
+        "MrgnBuyCloseVo",
+        "MrgnBuyNewVa",
+        "MrgnBuyNewVo",
+        "MrgnSellCloseVa",
+        "MrgnSellCloseVo",
+        "MrgnSellNewVa",
+        "MrgnSellNewVo",
+        "ShrtNoMrgnVa",
+        "ShrtNoMrgnVo"
+      ]
     },
     {
       "path": "/markets/calendar",
       "kind": "OK",
       "shape": "なし",
       "status": 200,
-      "rows": 4118,
+      "rows": 7305,
       "keys": [
         "Date",
         "HolDiv"
@@ -1140,17 +1310,24 @@
       "kind": "OK",
       "shape": "code",
       "status": 200,
-      "msg": "This API requires at least 1 parameter as follows; 'date','code'.",
-      "rows": 507,
+      "msg": "This API requires at least 1 parameter as follows; 'date','code','published_date'.",
+      "rows": 794,
       "keys": [
         "Code",
         "Date",
         "IssType",
+        "LongNegVal",
         "LongNegVol",
+        "LongStdVal",
         "LongStdVol",
+        "LongVal",
         "LongVol",
+        "PubDate",
+        "ShrtNegVal",
         "ShrtNegVol",
+        "ShrtStdVal",
         "ShrtStdVol",
+        "ShrtVal",
         "ShrtVol"
       ]
     },
