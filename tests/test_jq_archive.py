@@ -507,9 +507,20 @@ class Api(Base):
                              log=self.log)
 
     def test_floor_from_covers_message(self):
-        api = FakeApi(floor="2008-05-07")
-        self.assertEqual(A.find_floor(api, self.EP, "date"), dt.date(2008, 5, 7))
-        self.assertEqual(A.find_floor(FakeApi(floor=None), self.EP, "date"), A.API_MIN_START)
+        api = FakeApi(floor="2006-12-12")
+        floor, how = A.find_floor(api, self.EP, "date")
+        self.assertEqual(floor, dt.date(2006, 12, 12))          # 2008 などで切らない
+        self.assertIn("covers", how)
+        floor, how = A.find_floor(FakeApi(floor=None), self.EP, "date")
+        self.assertEqual(floor, A.API_FLOOR_PROBE)
+        self.assertIn("200", how)
+
+    def test_other_400_is_raised(self):
+        class Bad(FakeApi):
+            def get(self, path, params=None):
+                raise JQuantsError("HTTP 400 x: {\"message\": \"bad parameter\"}")
+        with self.assertRaises(JQuantsError):
+            A.find_floor(Bad(), self.EP, "date")
 
     def test_archives_each_weekday_as_is(self):
         api, store = FakeApi(api_rows=self.world()), FakeStore(tag="jq-archive-api", exists=False)

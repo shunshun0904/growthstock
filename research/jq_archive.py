@@ -112,10 +112,9 @@ API_ENDPOINTS: Dict[str, Tuple[str, str]] = {
     "/edinet/major-shareholders": ("date", "SubDate"),
     "/edinet/cross-shareholdings": ("date", "SubDate"),
 }
-#: 契約の範囲の最古の日を応答に言わせるために叩く日（範囲の外なら HTTP 400 covers the following dates）
+#: 契約の範囲の最古の日を応答に言わせるために叩く日（範囲の外なら HTTP 400 covers the following dates）。
+#: 範囲の内なら（200）、この日から引く。データの無い日は空の応答のまま保管する（取りこぼしより無駄打ちを選ぶ）
 API_FLOOR_PROBE = dt.date(2000, 1, 4)
-#: 応答が範囲を言わなかったときの下限（一括ファイルの最古は 2008-01。それより前は叩かない）
-API_MIN_START = dt.date(2008, 1, 1)
 #: api の tar 1個に入れる日数の上限（途中で止まっても失うのはこの日数まで。約1年）
 API_DAYS_PER_TAR = 260
 #: api の1種別で、日ごとの失敗がこの数を超えたらその種別を打ち切る
@@ -754,16 +753,20 @@ def describe_members(members: Sequence[dict]) -> str:
 # api: 一括ファイルの無い種別
 # --------------------------------------------------------------------------- #
 
-def find_floor(api, path: str, param: str) -> dt.date:
-    """契約の範囲の最古の日。範囲の外を叩いて HTTP 400 の covers the following dates から読む。"""
+def find_floor(api, path: str, param: str) -> Tuple[dt.date, str]:
+    """
+    (引き始める最古の日, 根拠)。API_FLOOR_PROBE を叩き、契約の範囲の外なら HTTP 400 の
+    covers the following dates が言う日、範囲の内なら API_FLOOR_PROBE そのもの。
+    """
     try:
-        api.get(path, {param: API_FLOOR_PROBE.isoformat()})
+        data = api.get(path, {param: API_FLOOR_PROBE.isoformat()})
     except JQuantsError as exc:
         m = _COVERS.search(str(exc))
         if m:
-            return max(dt.date.fromisoformat(m.group(1)), API_MIN_START)
+            return dt.date.fromisoformat(m.group(1)), "契約の範囲の外（HTTP 400 covers）"
         raise
-    return API_MIN_START
+    n = len((data or {}).get("data") or [])
+    return API_FLOOR_PROBE, f"{API_FLOOR_PROBE} も範囲の内（HTTP 200・{n}行）"
 
 
 def weekdays(start: dt.date, end: dt.date) -> List[dt.date]:
@@ -962,7 +965,7 @@ def _api_loop(api, store, endpoints, start, last, workdir, deadline, dry_run, lo
             break
         param, date_col = API_ENDPOINTS[ep]
         try:
-            floor = find_floor(api, ep, param)
+            floor, how = find_floor(api, ep, param)
         except JQuantsError as exc:
             run["problems"].append({"endpoint": ep, "what": f"範囲を確かめられない: {api.redact(str(exc))[:200]}"})
             log(f"[{ep}] 範囲を確かめられない: {type(exc).__name__}")
@@ -970,9 +973,9 @@ def _api_loop(api, store, endpoints, start, last, workdir, deadline, dry_run, lo
         first = max(floor, start) if start else floor
         days = weekdays(first, last)
         todo = [d for d in days if api_arcname(ep, d) not in done_keys]
-        run["listing"][ep] = {"floor": floor.isoformat(), "from": first.isoformat(), "to": last.isoformat(),
-                              "weekdays": len(days), "done": len(days) - len(todo)}
-        log(f"[{ep}] 契約の範囲 {floor}〜 / 対象 {first}〜{last} の平日 {len(days)}日 / "
+        run["listing"][ep] = {"floor": floor.isoformat(), "floorHow": how, "from": first.isoformat(),
+                              "to": last.isoformat(), "weekdays": len(days), "done": len(days) - len(todo)}
+        log(f"[{ep}] 最古 {floor}（{how}）/ 対象 {first}〜{last} の平日 {len(days)}日 / "
             f"保管済み {len(days) - len(todo)}日 / これから {len(todo)}日")
         if dry_run:
             continue

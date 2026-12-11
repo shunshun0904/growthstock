@@ -36,7 +36,7 @@
 | `historical` | 月ごとの一括ファイル（期間の古い順、1GB まで） | `equities_bars_daily__historical__200805-202611.tar` |
 | `live` | 今月の日ごとの一括ファイル | `equities_bars_daily__live__20261201-20261211.tar` |
 | `whole` | 期間の無い一括ファイル（営業日カレンダー） | `markets_calendar__whole__20261211.tar` |
-| `api` | API の日ごとの応答（約1年=260平日ずつ） | `edinet_large-volume-shareholders__api__20080507-20090505.tar` |
+| `api` | API の日ごとの応答（約1年=260平日ずつ） | `edinet_large-volume-shareholders__api__20070101-20071228.tar`（例） |
 
 - tar の先頭は `MANIFEST.json`（中のファイルごとに Key・一覧の更新日時と大きさ・バイト数・SHA-256・
   見出し・行数・日付の範囲・期間外の行数・銘柄数）。続けて一括ファイルを **Key のパスのまま**入れる
@@ -63,7 +63,9 @@
 
 1. `mode=bulk`・`dry_run=yes`: 何をいくつの tar にするかを数えるだけ（落とさない・上げない・置き場も作らない）
 2. `mode=bulk`・`dry_run=no`: 保管する。300分で新しい束を始めるのをやめ、続きは次の実行（保管済みは飛ばす）
-3. `mode=api`・`dry_run=no`: EDINET 由来の3本を平日ごとに保管する（1分約100回。約1.5万回で数時間）
+3. `mode=api`・`dry_run=no`: EDINET 由来の3本を平日ごとに保管する（1分約100回）。引き始める最古の日は
+   API に言わせる: 2000-01-04 を叩いて、契約の範囲の外なら HTTP 400 の "covers the following dates" が言う日から、
+   範囲の内なら 2000-01-04 から（データの無い日は空の応答のまま保管する。取りこぼしより無駄打ちを選ぶ）
 4. `mode=verify`（`verify_target=bulk` / `api`）: 全部落として照合する
 
 ## 戻し方
