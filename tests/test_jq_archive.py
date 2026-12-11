@@ -734,5 +734,34 @@ class Probe(Base):
                 A.main(["api", "--endpoints", "/equities/investor-types"], api=FakeApi(), store=FakeStore())
 
 
+class BeforeBulk(Base):
+    def test_api_before_bulk_stops_at_bulk_start_per_endpoint(self):
+        listing = {"/equities/master": [{"Key": "equities/master/historical/2007/equities_master_200701.csv.gz",
+                                         "LastModified": "L", "Size": 1}],
+                   "/fins/details": []}
+        rows = {("/equities/master", "2006-12-29"): [{"Date": "2006-12-29", "Code": "11110"}]}
+        api = FakeApi(listing=listing, api_rows=rows, floor="2006-12-12")
+        store = FakeStore(tag="jq-archive-api")
+        with contextlib.redirect_stdout(io.StringIO()):
+            run = A.run_api(api, store, ["/equities/master", "/fins/details"], None, dt.date(2026, 12, 10),
+                            self.workdir(), float("inf"), False, log=self.log, before_bulk=True)
+        lst = run["listing"]["/equities/master"]
+        self.assertEqual((lst["from"], lst["to"], lst["beforeBulk"]), ("2006-12-12", "2006-12-31", True))
+        self.assertEqual(run["counts"]["files"], 14)          # 2006-12-12〜12-29 の平日
+        self.assertEqual(run["tars"][0]["name"], "equities_master__api__20061212-20061229.tar")
+        self.assertTrue(any(p.get("endpoint") == "/fins/details" for p in run["problems"]))
+
+    def test_main_passes_before_bulk(self):
+        listing = {"/equities/master": [{"Key": "equities/master/historical/2007/equities_master_200701.csv.gz",
+                                         "LastModified": "L", "Size": 1}]}
+        store = FakeStore(tag="jq-archive-api")
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = A.main(["api", "--endpoints", "/equities/master", "--end", "before-bulk",
+                           "--workdir", self.workdir()], api=FakeApi(listing=listing, floor="2006-12-12"), store=store)
+        self.assertEqual(code, 0)
+        names = [n for n in store.files if n.endswith(".tar")]
+        self.assertEqual(names, ["equities_master__api__20061212-20061229.tar"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -34,7 +34,7 @@ on:
         required: false
         default: ''
       end:
-        description: 'api: 引き終える日 YYYY-MM-DD（空なら昨日）'
+        description: 'api: 引き終える日 YYYY-MM-DD（空なら昨日。before-bulk なら種別ごとに一括ファイルの最初の月の前日）'
         required: false
         default: ''
       verify_target:
@@ -103,9 +103,8 @@ jobs:
             [[ "$e" =~ ^/[a-z0-9/_-]+$ ]] || { echo "エンドポイントが不正: $e"; exit 1; }
           done
           [ -n "$EPS_IN" ] && ARGS+=(--endpoints "$EPS_IN")
-          for d in "$START_IN" "$END_IN"; do
-            [[ -z "$d" || "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "日付が不正: $d"; exit 1; }
-          done
+          [[ -z "$START_IN" || "$START_IN" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "start が不正: $START_IN"; exit 1; }
+          [[ -z "$END_IN" || "$END_IN" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2}|before-bulk)$ ]] || { echo "end が不正: $END_IN"; exit 1; }
           [ -n "$START_IN" ] && ARGS+=(--start "$START_IN")
           [ -n "$END_IN" ] && ARGS+=(--end "$END_IN")
           python3 -u research/jq_archive.py "${ARGS[@]}" 2>&1 | tee "$RUNNER_TEMP/jq_archive.log"

@@ -969,14 +969,20 @@ def _bulk_loop(api, store, endpoints, workdir, deadline, dry_run, log, clock, ru
 
 def run_api(api, store, endpoints: Sequence[str], start: Optional[dt.date], end: Optional[dt.date],
             workdir: str, deadline: float, dry_run: bool, log: Callable[[str], None] = _log,
-            clock: Callable[[], float] = time.monotonic, today: Optional[dt.date] = None) -> dict:
+            clock: Callable[[], float] = time.monotonic, today: Optional[dt.date] = None,
+            before_bulk: bool = False) -> dict:
+    """
+    平日ごとに API を引いて保管する。before_bulk なら、種別ごとに「一括ファイルの最初の月の前日」で
+    打ち切る（一括ファイルより前の期間だけを保管する。end は使わない）。
+    """
     run = new_run("api", store.tag, dry_run)
     records, taken = prepare(store, run, workdir, dry_run, log)
     done_meta, _ = done_sets(records)
     done_keys = {k for k, _, _ in done_meta}
     last = end or ((today or dt.datetime.now(JST).date()) - dt.timedelta(days=1))
     try:
-        _api_loop(api, store, endpoints, start, last, workdir, deadline, dry_run, log, clock, run, taken, done_keys)
+        _api_loop(api, store, endpoints, start, last, workdir, deadline, dry_run, log, clock, run, taken,
+                  done_keys, before_bulk)
     except PublishedError:
         raise
     except ArchiveError as exc:
@@ -986,23 +992,39 @@ def run_api(api, store, endpoints: Sequence[str], start: Optional[dt.date], end:
     return finish(store, run, workdir, taken, dry_run, log)
 
 
-def _api_loop(api, store, endpoints, start, last, workdir, deadline, dry_run, log, clock, run, taken, done_keys) -> None:
+def bulk_first_day(api, endpoint: str) -> Optional[dt.date]:
+    """一括ファイルの最初の月の1日。一括ファイルが無ければ None。"""
+    labels = sorted(x for x in (period_label(e["key"]) for e in MB.list_bulk(api, endpoint)) if x)
+    return dt.date(int(labels[0][:4]), int(labels[0][4:6]), 1) if labels else None
+
+
+def _api_loop(api, store, endpoints, start, last, workdir, deadline, dry_run, log, clock, run, taken, done_keys,
+              before_bulk: bool = False) -> None:
     for ep in endpoints:
         if run["stopped"]:
             break
         param, date_col = API_SPECS[ep]
         try:
             floor, how = find_floor(api, ep, param)
+            ep_last = last
+            if before_bulk:
+                b = bulk_first_day(api, ep)
+                if b is None:
+                    run["problems"].append({"endpoint": ep, "what": "一括ファイルが無いので「一括より前」を決められない"})
+                    log(f"[{ep}] 一括ファイルが無いので飛ばす（before-bulk）")
+                    continue
+                ep_last = b - dt.timedelta(days=1)
         except JQuantsError as exc:
             run["problems"].append({"endpoint": ep, "what": f"範囲を確かめられない: {api.redact(str(exc))[:200]}"})
             log(f"[{ep}] 範囲を確かめられない: {type(exc).__name__}")
             continue
         first = max(floor, start) if start else floor
-        days = weekdays(first, last)
+        days = weekdays(first, ep_last)
         todo = [d for d in days if api_arcname(ep, d) not in done_keys]
         run["listing"][ep] = {"floor": floor.isoformat(), "floorHow": how, "from": first.isoformat(),
-                              "to": last.isoformat(), "weekdays": len(days), "done": len(days) - len(todo)}
-        log(f"[{ep}] 最古 {floor}（{how}）/ 対象 {first}〜{last} の平日 {len(days)}日 / "
+                              "to": ep_last.isoformat(), "beforeBulk": before_bulk,
+                              "weekdays": len(days), "done": len(days) - len(todo)}
+        log(f"[{ep}] 最古 {floor}（{how}）/ 対象 {first}〜{ep_last}{'（一括より前）' if before_bulk else ''} の平日 {len(days)}日 / "
             f"保管済み {len(days) - len(todo)}日 / これから {len(todo)}日")
         if dry_run:
             continue
@@ -1243,7 +1265,7 @@ def main(argv: Optional[List[str]] = None, api=None, store=None) -> int:
     ap.add_argument("--tag", default="", help="置き場のタグ（既定 jq-archive / jq-archive-api）")
     ap.add_argument("--verify-target", choices=["bulk", "api"], default="bulk")
     ap.add_argument("--start", default="", help="api: 引き始める日（既定は契約の範囲の最古）")
-    ap.add_argument("--end", default="", help="api: 引き終える日（既定は昨日）")
+    ap.add_argument("--end", default="", help="api: 引き終える日（既定は昨日）。before-bulk なら種別ごとに一括ファイルの最初の月の前日")
     ap.add_argument("--max-minutes", type=float, default=300.0, help="新しい束を始めるのをやめる分数")
     ap.add_argument("--dry-run", action="store_true", help="何を保管するかを数えるだけ（落とさない・上げない）")
     ap.add_argument("--against-listing", action="store_true", help="verify: いまの一括ファイルの一覧と突き合わせる")
@@ -1292,8 +1314,9 @@ def main(argv: Optional[List[str]] = None, api=None, store=None) -> int:
             if args.mode == "bulk":
                 out = run_bulk(api, store, endpoints, workdir, deadline, args.dry_run)
             else:
-                out = run_api(api, store, endpoints, parse_date(args.start), parse_date(args.end),
-                              workdir, deadline, args.dry_run)
+                before = args.end == "before-bulk"
+                out = run_api(api, store, endpoints, parse_date(args.start), None if before else parse_date(args.end),
+                              workdir, deadline, args.dry_run, before_bulk=before)
             code = 1 if out["problems"] else 0
     except PublishedError as exc:
         print(f"::error title=置き場が公開になっている::{exc}", flush=True)

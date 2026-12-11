@@ -69,7 +69,8 @@
 4. `mode=verify`（`verify_target=bulk` / `api`）: 全部落として照合する
 5. `mode=probe`: 一括ファイルのある種別について、一括ファイルの最初の月より前が API にあるかを数える
    （四半期ごとの平日と直前の月を日付指定で引いて行数を数える。対照に一括の最初の月も引く。何も保存しない）。
-   あれば `mode=api`・`endpoints=<種別>`・`end=<一括の最初の月の前日>` で `jq-archive-api` に保管する
+   あれば `mode=api`・`endpoints=<種別>`・`end=before-bulk`（種別ごとに一括ファイルの最初の月の前日まで）で
+   `jq-archive-api` に保管する
 
 ## 戻し方
 
@@ -113,6 +114,22 @@ sha256sum equities/bars/daily/premium/historical/2008/equities_bars_daily_200805
   日足の一括ファイルに前場・後場らしい列 `MO`〜`MVa`・`AO`〜`AVa` がある。名前からの推測で、確かめていない）
 - `/equities/earnings-calendar` は一覧が0件（先の予定だけを返す）
 - 分足（`/equities/bars/minute`）はアドオンの2年分のままで、プレミアムでも変わらない（`data-minute` に保管済み）
+- 契約の範囲は **2006-12-12 から**（EDINET 由来の3本に 2000-01-04 を投げた応答 "covers the following dates"。
+  Archive J-Quants Data run 48830742387）。一括ファイルは種類ごとに 2008〜2015 年から始まる
+
+### 一括ファイルより前は API にあるか（probe。run 48835631075）
+
+一括ファイルの最初の月より前を、四半期ごとの平日と直前の月で日付指定して引いた（対照に一括の最初の月の15日前後）。
+
+| 結果 | 種類 |
+|---|---|
+| **ある**（7日すべてに行。最初 2006-12-15） | `/equities/master` |
+| 無い（対照には行がある） | `/equities/bars/daily`・`/equities/valuation`・`/fins/summary`・`/indices/bars/daily`・`/markets/margin-alert`・`/markets/short-ratio`・`/markets/short-sale-report`・`/markets/breakdown`・`/derivatives/bars/daily/futures`・`/derivatives/bars/daily/options` |
+| 無い（引数なしで全期間を引き、一括より前の行が0） | `/equities/investor-types`（最古 2008-01-16）・`/indices/bars/daily/topix`（最古 2008-05-07） |
+| 決めきれない（対照も0行。週次の金曜の日付や、開示の少ない日に当たった） | `/fins/details`・`/fins/dividend`・`/fins/earnings-date`・`/markets/margin-interest` |
+
+「ある」と「決めきれない」の5本は、一括より前の期間を平日ごとに API で引いて `jq-archive-api` に保管する
+（`end=before-bulk`。データの無い日は空の応答のまま残る）。
 - 日足の一括ファイルの見出しは `Date Code O H L C UL LL Vo Va AdjFactor MO MH ML MC MUL MLL MVo MVa AO AH AL AC
   AUL ALL AVo AVa MktCap ExRT`（29列）で、API の日足と違う。調整済み（`AdjO` など）が無く `AdjFactor` がある。
   学習に使うときは調整済みを `AdjFactor` から作る（`data_store.readjust_bars` と同じ考え）。
