@@ -367,7 +367,7 @@ FOP の値まで違うのは 4 日）。年に 3〜20 日。学習用データ�
   `max_ratio` = 保有割合が最大。同じ割合なら提出時刻 `SubTime`・書類番号 `DocId`・前回の割合の順で最後）。本番の既定は
   `asis` のまま。実データで `max_ratio` は行の順番を5通り入れ替えても値が変わらない（`asis` は461行のうち11〜18行が
   変わる）。`asis` と `max_ratio` で値の違う控えの行は `lvs_ratio` 13行・`lvs_ratio_chg` 5行（461行のうち）
-- 影響は実験136 で測る（`docs/MODEL_ADOPTION_RULES.md` §109）。本番に入れるなら、その日から `lvs_ratio`・
+- 影響は実験145 で測る（`docs/MODEL_ADOPTION_RULES.md` §118）。本番に入れるなら、その日から `lvs_ratio`・
   `lvs_ratio_chg` を `features.REDEFINED` に入れる（前の作りで控えた行とは比べない）
 
 以下は 2026-11-26 の記録（調べる前）。

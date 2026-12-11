@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-実験136（research/exp/e136_lvs_same_day.py）のテスト。重い計算は回さない。
+実験145（research/exp/e145_lvs_same_day.py）のテスト。重い計算は回さない。
 
 - 選び方を変えてデータセットを作ったあと、本番の既定（extra_features.LVS_SAME_DAY）が元に戻ること
 - 腕 A がいまの本番になるよう、既定が asis でなければ作らないこと
 - 先に決めた判定（木3モデルのうち2つ以上で、窓の PR-AUC の C−A の z > −2）
 - 値の比較（欠測どうしは同じ）・差の集計・保存済みが無いときに計算しないこと
 
-  python3 tests/test_e136_lvs_same_day.py
+  python3 tests/test_e145_lvs_same_day.py
 """
 import os
 import sys
@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "research"))
 sys.path.insert(0, os.path.join(ROOT, "research", "exp"))
 
-import e136_lvs_same_day as E  # noqa: E402
+import e145_lvs_same_day as E  # noqa: E402
 import extra_features as EX  # noqa: E402
 
 warnings.filterwarnings("ignore")

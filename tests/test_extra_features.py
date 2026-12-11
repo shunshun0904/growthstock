@@ -514,7 +514,7 @@ class 同じ日の大量保有報告書の選び方(unittest.TestCase):
             "TotalShsRatioLast": [np.nan, 0.0400, 0.1000, 0.0700]})
 
     def test_本番の既定はいまの作りのまま(self):
-        # 実験136 の結果を見て運用者が決めるまで変えない（運用者の選択「まず検証してから」）
+        # 実験145 の結果を見て運用者が決めるまで変えない（運用者の選択「まず検証してから」）
         self.assertEqual(EF.LVS_SAME_DAY, "asis")
         self.assertIn("max_ratio", EF.LVS_SAME_DAY_RULES)
 
