@@ -662,11 +662,76 @@ class GhStoreCommands(unittest.TestCase):
 class Cli(unittest.TestCase):
     def test_api_rejects_unknown_endpoint(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            A.main(["api", "--endpoints", "/equities/bars/daily"], api=FakeApi(), store=FakeStore())
+            A.main(["api", "--endpoints", "/markets/calendar"], api=FakeApi(), store=FakeStore())
 
     def test_bulk_rejects_odd_endpoint(self):
         with self.assertRaises(ValueError):
             A.main(["bulk", "--endpoints", "/x/../y"], api=FakeApi(), store=FakeStore())
+
+
+class Probe(Base):
+    def test_probe_dates_quarterly_before_bulk(self):
+        got = A.probe_dates("200805", dt.date(2006, 12, 12))
+        self.assertEqual(got, [dt.date(2006, 12, 15), dt.date(2007, 3, 15), dt.date(2007, 6, 15),
+                               dt.date(2007, 9, 17), dt.date(2007, 12, 17), dt.date(2008, 3, 17),
+                               dt.date(2008, 4, 15)])
+        for d in got:
+            self.assertLess(d.weekday(), 5)
+        self.assertEqual(A.probe_dates("200701", dt.date(2006, 12, 12)), [dt.date(2006, 12, 15)])
+        self.assertEqual(A.probe_dates("200612", dt.date(2006, 12, 12)), [])
+
+    def test_run_probe_counts_rows_before_bulk(self):
+        class Dated(FakeApi):
+            def get(self, path, params=None):
+                d = (params or {}).get("date")
+                if path == "/x/dated" and d:
+                    return {"data": [{"Date": d}] * (3 if d >= "2007-06-01" else 0)}
+                return super().get(path, params)
+
+            def pages(self, path, params):
+                if path == "/x/undated":
+                    yield {"data": [{"PubDate": "2007-01-05"}, {"PubDate": "2008-01-11"}, {"PubDate": "2009-02-06"}]}
+                    return
+                yield from super().pages(path, params)
+
+        listing = {"/x/dated": [{"Key": "x/dated/historical/2008/x_200805.csv.gz", "LastModified": "L", "Size": 1}],
+                   "/x/undated": [{"Key": "x/undated/historical/2008/x_200801.csv.gz", "LastModified": "L", "Size": 1}]}
+        old_d, old_u = dict(A.API_DATED_BULK), dict(A.API_UNDATED_BULK)
+        A.API_DATED_BULK["/x/dated"] = ("date", "Date")
+        A.API_UNDATED_BULK["/x/undated"] = "PubDate"
+        try:
+            out = A.run_probe(Dated(listing=listing), ["/x/dated", "/x/undated", "/x/other"],
+                              dt.date(2006, 12, 12), log=self.log)
+        finally:
+            A.API_DATED_BULK.clear()
+            A.API_DATED_BULK.update(old_d)
+            A.API_UNDATED_BULK.clear()
+            A.API_UNDATED_BULK.update(old_u)
+        d = out["endpoints"]["/x/dated"]
+        self.assertEqual(d["bulkFirst"], "200805")
+        self.assertEqual(d["probed"], 7)
+        self.assertEqual(d["withRows"], 5)                    # 2007-06-15 以降の5日
+        self.assertEqual(d["firstWithRows"], "2007-06-15")
+        self.assertEqual(d["control"], {"date": "2008-05-15", "rows": 3})
+        u = out["endpoints"]["/x/undated"]
+        self.assertEqual((u["rows"], u["beforeBulk"], u["beforeFirst"]), (3, 1, "2007-01-05"))
+        self.assertIn("skipped", out["endpoints"]["/x/other"])
+        self.assertFalse(any("2007-01-05" in x and "Date" in x for x in self.logs))
+
+    def test_api_mode_accepts_dated_bulk_endpoints(self):
+        api = FakeApi(api_rows={("/equities/bars/daily", "2007-06-15"): [{"Date": "2007-06-15", "Code": "11110"}]},
+                      floor="2006-12-12")
+        store = FakeStore(tag="jq-archive-api")
+        with contextlib.redirect_stdout(io.StringIO()):
+            run = A.run_api(api, store, ["/equities/bars/daily"], dt.date(2007, 6, 14), dt.date(2007, 6, 15),
+                            self.workdir(), float("inf"), False, log=self.log)
+        self.assertEqual(run["counts"]["files"], 2)
+        self.assertEqual(run["tars"][0]["name"], "equities_bars_daily__api__20070614-20070615.tar")
+        days = {m["day"]: m for m in run["tars"][0]["members"]}
+        self.assertEqual((days["2007-06-14"]["rows"], days["2007-06-15"]["rows"]), (0, 1))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                A.main(["api", "--endpoints", "/equities/investor-types"], api=FakeApi(), store=FakeStore())
 
 
 if __name__ == "__main__":

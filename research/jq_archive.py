@@ -112,6 +112,33 @@ API_ENDPOINTS: Dict[str, Tuple[str, str]] = {
     "/edinet/major-shareholders": ("date", "SubDate"),
     "/edinet/cross-shareholdings": ("date", "SubDate"),
 }
+#: 一括ファイルのある種別を、API で日付を指定して引くときの (引数名, 行の日付列)。
+#: 一括ファイルより前の期間が API にあるかを probe で確かめ、あれば api で保管する（既定の対象ではない。
+#: --endpoints と --end で明示する）。引数名は 2026-12-11 の Probe Endpoints の応答（必要な引数）と jq_bulk の取得に合わせた
+API_DATED_BULK: Dict[str, Tuple[str, str]] = {
+    "/equities/bars/daily": ("date", "Date"),
+    "/equities/master": ("date", "Date"),
+    "/equities/valuation": ("date", "Date"),
+    "/fins/summary": ("date", "DiscDate"),
+    "/fins/details": ("date", "DiscDate"),
+    "/fins/dividend": ("date", "PubDate"),
+    "/fins/earnings-date": ("date", "PubDate"),
+    "/indices/bars/daily": ("date", "Date"),
+    "/markets/margin-interest": ("date", "Date"),
+    "/markets/margin-alert": ("date", "PubDate"),
+    "/markets/short-ratio": ("date", "Date"),
+    "/markets/short-sale-report": ("disc_date", "DiscDate"),
+    "/markets/breakdown": ("date", "Date"),
+    "/derivatives/bars/daily/futures": ("date", "Date"),
+    "/derivatives/bars/daily/options": ("date", "Date"),
+}
+#: 引数なしで全期間を返す種別 -> 行の日付列（probe で一括ファイルより前の行を数える）
+API_UNDATED_BULK: Dict[str, str] = {
+    "/equities/investor-types": "PubDate",
+    "/indices/bars/daily/topix": "Date",
+}
+#: api で扱える種別（既定は EDINET の3本だけ）
+API_SPECS: Dict[str, Tuple[str, str]] = {**API_ENDPOINTS, **API_DATED_BULK}
 #: 契約の範囲の最古の日を応答に言わせるために叩く日（範囲の外なら HTTP 400 covers the following dates）。
 #: 範囲の内なら（200）、この日から引く。データの無い日は空の応答のまま保管する（取りこぼしより無駄打ちを選ぶ）
 API_FLOOR_PROBE = dt.date(2000, 1, 4)
@@ -963,7 +990,7 @@ def _api_loop(api, store, endpoints, start, last, workdir, deadline, dry_run, lo
     for ep in endpoints:
         if run["stopped"]:
             break
-        param, date_col = API_ENDPOINTS[ep]
+        param, date_col = API_SPECS[ep]
         try:
             floor, how = find_floor(api, ep, param)
         except JQuantsError as exc:
@@ -1124,13 +1151,94 @@ def run_verify(store, workdir: str, log: Callable[[str], None] = _log, api=None,
     return out
 
 
+def probe_dates(first_label: Optional[str], floor: dt.date) -> List[dt.date]:
+    """
+    一括ファイルの最初の月より前を、四半期ごと（3・6・9・12月の15日の前後の平日）と直前の月で拾う。
+    一括ファイルが無ければ floor から1年ぶん。
+    """
+    end = (dt.date(int(first_label[:4]), int(first_label[4:6]), 1) - dt.timedelta(days=1)
+           if first_label else floor + dt.timedelta(days=365))
+    out: List[dt.date] = []
+    y, m = floor.year, floor.month
+    while dt.date(y, m, 1) <= end:
+        d = dt.date(y, m, 15)
+        while d.weekday() >= 5:
+            d += dt.timedelta(days=1)
+        if floor <= d <= end and (m % 3 == 0 or (y, m) == (end.year, end.month)):
+            out.append(d)
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def run_probe(api, endpoints: Sequence[str], floor: dt.date, log: Callable[[str], None] = _log) -> dict:
+    """
+    一括ファイルより前の期間が API にあるかを数える（何も保存しない。行数だけ）。
+    対照として、一括ファイルの最初の月の15日前後も引く（そこで 0行なら引き方が違うので結果を信じない）。
+    """
+    out: dict = {"tool": TOOL, "mode": "probe", "floor": floor.isoformat(), "endpoints": {}}
+    for ep in endpoints:
+        rec: dict = {}
+        out["endpoints"][ep] = rec
+        try:
+            entries = MB.list_bulk(api, ep)
+        except JQuantsError as exc:
+            entries = []
+            rec["listError"] = type(exc).__name__
+        labels = sorted(x for x in (period_label(e["key"]) for e in entries) if x)
+        first = labels[0] if labels else None
+        rec["bulkFirst"] = first
+        if ep in API_UNDATED_BULK:
+            col = API_UNDATED_BULK[ep]
+            try:
+                rows = [r for page in api.pages(ep, {}) for r in (page.get("data") or [])]
+                cut = f"{first[:4]}-{first[4:6]}-01" if first else None
+                before = [r for r in rows if cut and _norm_date(r.get(col)) < cut]
+                dates = sorted(_norm_date(r.get(col)) for r in before)
+                rec.update(rows=len(rows), beforeBulk=len(before), beforeFirst=dates[0] if dates else None,
+                           earliest=min((_norm_date(r.get(col)) for r in rows), default=None))
+            except JQuantsError as exc:
+                rec["error"] = f"{type(exc).__name__}: {api.redact(str(exc))[:160]}"
+            log(f"[{ep}] 一括の最初 {first} / 引数なしで {rec.get('rows')}行（最古 {rec.get('earliest')}）/ "
+                f"一括より前の行 {rec.get('beforeBulk')}{' / ' + rec['error'] if 'error' in rec else ''}")
+            continue
+        if ep not in API_DATED_BULK:
+            rec["skipped"] = "日付で引く形を知らない"
+            log(f"[{ep}] 飛ばす（日付で引く形を知らない）")
+            continue
+        param, _ = API_DATED_BULK[ep]
+        days = probe_dates(first, floor)
+        control = None
+        if first:
+            control = dt.date(int(first[:4]), int(first[4:6]), 15)
+            while control.weekday() >= 5:
+                control += dt.timedelta(days=1)
+        hits: List[str] = []
+        counts: Dict[str, object] = {}
+        for d in days + ([control] if control else []):
+            try:
+                data = api.get(ep, {param: d.isoformat()})
+                n = len(data.get("data") or [])
+                counts[d.isoformat()] = n if not data.get("pagination_key") else f"{n}+"
+                if n and d != control:
+                    hits.append(d.isoformat())
+            except JQuantsError as exc:
+                counts[d.isoformat()] = f"error {type(exc).__name__}"
+        rec.update(probed=len(days), withRows=len(hits), firstWithRows=hits[0] if hits else None,
+                   control=None if control is None else {"date": control.isoformat(),
+                                                         "rows": counts.get(control.isoformat())},
+                   counts=counts)
+        log(f"[{ep}] 一括の最初 {first} / それより前 {len(days)}日を引いて行のあった日 {len(hits)}"
+            f"{'（最初 ' + hits[0] + '）' if hits else ''} / 対照 {control} {rec['control']['rows'] if control else '-'}行")
+    return out
+
+
 def parse_date(s: str) -> Optional[dt.date]:
     return dt.date.fromisoformat(s) if s else None
 
 
 def main(argv: Optional[List[str]] = None, api=None, store=None) -> int:
     ap = argparse.ArgumentParser(description="J-Quants のデータを手を加えずに下書きの Release に保管する")
-    ap.add_argument("mode", choices=["bulk", "api", "verify"])
+    ap.add_argument("mode", choices=["bulk", "api", "verify", "probe"])
     ap.add_argument("--endpoints", default="", help="対象（スペース区切り）。空なら既定の一覧")
     ap.add_argument("--tag", default="", help="置き場のタグ（既定 jq-archive / jq-archive-api）")
     ap.add_argument("--verify-target", choices=["bulk", "api"], default="bulk")
@@ -1144,6 +1252,18 @@ def main(argv: Optional[List[str]] = None, api=None, store=None) -> int:
     ap.add_argument("--repo", default=os.environ.get("GH_REPO", ""))
     args = ap.parse_args(argv)
 
+    if args.mode == "probe":
+        eps = args.endpoints.split() or [e for e in BULK_ENDPOINTS if e in API_DATED_BULK or e in API_UNDATED_BULK]
+        for ep in eps:
+            slug(ep)
+        api = api or MB.Api(resolve_api_key())
+        floor, how = find_floor(api, "/equities/bars/daily", "date")
+        print(f"[probe] 契約の範囲の最古 {floor}（{how}）", flush=True)
+        out = run_probe(api, eps, floor)
+        if args.summary_json:
+            with open(args.summary_json, "w", encoding="utf-8") as fh:
+                json.dump(out, fh, ensure_ascii=False, indent=1)
+        return 0
     target = args.verify_target if args.mode == "verify" else args.mode
     tag = args.tag or DEFAULT_TAGS[target]
     if target == "bulk":
@@ -1152,9 +1272,9 @@ def main(argv: Optional[List[str]] = None, api=None, store=None) -> int:
             slug(ep)
     else:
         endpoints = args.endpoints.split() or list(API_ENDPOINTS)
-        unknown = [ep for ep in endpoints if ep not in API_ENDPOINTS]
+        unknown = [ep for ep in endpoints if ep not in API_SPECS]
         if unknown:
-            ap.error(f"api で扱えない種別: {unknown}（扱えるのは {sorted(API_ENDPOINTS)}）")
+            ap.error(f"api で扱えない種別: {unknown}（扱えるのは {sorted(API_SPECS)}）")
     workdir = args.workdir or tempfile.mkdtemp(prefix="jq_archive_")
     os.makedirs(workdir, exist_ok=True)
     deadline = time.monotonic() + args.max_minutes * 60

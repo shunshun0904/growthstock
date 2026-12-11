@@ -14,10 +14,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'bulk = 一括ファイルを保管 / api = 一括ファイルの無い種別を平日ごとに保管 / verify = 保管したものを全部落として照合'
+        description: 'bulk = 一括ファイルを保管 / api = 一括ファイルの無い種別を平日ごとに保管 / verify = 保管したものを全部落として照合 / probe = 一括ファイルより前が API にあるかを数える（保存しない）'
         required: true
         type: choice
-        options: ['bulk', 'api', 'verify']
+        options: ['bulk', 'api', 'verify', 'probe']
         default: 'bulk'
       dry_run:
         description: 'yes = 何を保管するかを数えるだけ（bulk・api のとき）'
@@ -87,13 +87,15 @@ jobs:
           TARGET: ${{ inputs.verify_target }}
           MAXMIN: ${{ inputs.max_minutes }}
         run: |
-          [[ "$MODE" =~ ^(bulk|api|verify)$ ]] || { echo "mode が不正: $MODE"; exit 1; }
+          [[ "$MODE" =~ ^(bulk|api|verify|probe)$ ]] || { echo "mode が不正: $MODE"; exit 1; }
           [[ "$TARGET" =~ ^(bulk|api)$ ]] || { echo "verify_target が不正: $TARGET"; exit 1; }
           [[ "$MAXMIN" =~ ^[0-9]{1,3}$ ]] || { echo "max_minutes が不正: $MAXMIN"; exit 1; }
           ARGS=("$MODE" --max-minutes "$MAXMIN" --workdir "$RUNNER_TEMP/jq_archive"
                 --summary-json "$RUNNER_TEMP/jq_archive_summary.json")
           if [ "$MODE" = "verify" ]; then
             ARGS+=(--verify-target "$TARGET" --against-listing)
+          elif [ "$MODE" = "probe" ]; then
+            :
           elif [ "$DRY" = "yes" ]; then
             ARGS+=(--dry-run)
           fi
@@ -113,7 +115,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "## J-Quants の保管（${{ inputs.mode }}$([ "${{ inputs.mode }}" != verify ] && [ "${{ inputs.dry_run }}" = yes ] && echo '・数えるだけ')）"
+            echo "## J-Quants の保管（${{ inputs.mode }}$([[ "${{ inputs.mode }}" =~ ^(bulk|api)$ ]] && [ "${{ inputs.dry_run }}" = yes ] && echo '・数えるだけ')）"
             echo '```'
             tail -200 "$RUNNER_TEMP/jq_archive.log" 2>/dev/null || echo '(出力なし)'
             echo '```'
