@@ -81,6 +81,21 @@ python3 -c "import json;print(len(json.load(open('MANIFEST.json'))['members']))"
 sha256sum equities/bars/daily/premium/historical/2008/equities_bars_daily_200805.csv.gz  # MANIFEST.json と照合
 ```
 
+## 保管の結果（2026-12-11〜12）
+
+| 置き場 | 束 | ファイル | 大きさ | 照合（全部落として SHA-256・gzip を確かめる） |
+|---|---:|---:|---:|---|
+| `jq-archive`（一括ファイル 18種類） | 36 | 3,597 | 3.89GB | OK 36 / NG 0（verify run 48840970054）。18種類とも月の抜け 0、いまの一覧との差 0 |
+| `jq-archive-api`（日ごとの API の応答） | 89 | 21,514日 | 0.16GB | OK 89 / NG 0（verify run 48906305543） |
+
+- 一括ファイル（bulk run 48826242344）: 3,597件すべてで、見出しは種類ごとに1種、列の数が見出しと違う行 0、
+  ファイル名の期間から外れた行 0、一覧と大きさが違うもの 0。上げたあと GitHub の digest（SHA-256）が手元と一致
+- EDINET 由来の3本（api run 48830753985・48886487754）: 2006-12-12〜2026-12-11 の平日 5,219日ずつ。行が出始めるのは、
+  大株主が 2015-12〜2016-11 の束、政策保有が 2019-11〜2020-11 の束、大量保有が 2020-11〜2021-11 の束から
+  （それより前は空の応答のまま保管）。日付が引いた日と違う行 0
+- 一括より前の5本（api run 48840921813）: 上の「一括ファイルより前は API にあるか」のとおり、実のあるデータは無かった
+- このあと、今月の日ごとの分と、翌月に出る月ごとの分を足す（保管済みは飛ばし、足した分だけ照合する）
+
 ## 2026-12-11 の実測（Probe Bulk Files run 48818208610・Probe Endpoints run 48818212847）
 
 鍵の契約で、以前（2026-09-22）は「契約が足りない」だった7本（先物・オプションの日足、前場の四本値、
@@ -116,6 +131,10 @@ sha256sum equities/bars/daily/premium/historical/2008/equities_bars_daily_200805
 - 分足（`/equities/bars/minute`）はアドオンの2年分のままで、プレミアムでも変わらない（`data-minute` に保管済み）
 - 契約の範囲は **2006-12-12 から**（EDINET 由来の3本に 2000-01-04 を投げた応答 "covers the following dates"。
   Archive J-Quants Data run 48830742387）。一括ファイルは種類ごとに 2008〜2015 年から始まる
+- 日足の一括ファイルの見出しは `Date Code O H L C UL LL Vo Va AdjFactor MO MH ML MC MUL MLL MVo MVa AO AH AL AC
+  AUL ALL AVo AVa MktCap ExRT`（29列）で、API の日足と違う。調整済み（`AdjO` など）が無く `AdjFactor` がある。
+  学習に使うときは調整済みを `AdjFactor` から作る（`data_store.readjust_bars` と同じ考え）。
+  `UL`・`LL`・`MktCap`・`ExRT` などの意味は、使う前に仕様で確かめる
 
 ### 一括ファイルより前は API にあるか（probe。run 48835631075）
 
@@ -123,14 +142,19 @@ sha256sum equities/bars/daily/premium/historical/2008/equities_bars_daily_200805
 
 | 結果 | 種類 |
 |---|---|
-| **ある**（7日すべてに行。最初 2006-12-15） | `/equities/master` |
+| ~~ある~~ → **無い**（7日すべてに行が返ったが、保管して中身を見ると、行の `Date` はすべて 2008-05-07。2008-05-07 より前のどの日を引いても、同じ 2008-05-07 の一覧（2,494銘柄）が返るだけ） | `/equities/master` |
 | 無い（対照には行がある） | `/equities/bars/daily`・`/equities/valuation`・`/fins/summary`・`/indices/bars/daily`・`/markets/margin-alert`・`/markets/short-ratio`・`/markets/short-sale-report`・`/markets/breakdown`・`/derivatives/bars/daily/futures`・`/derivatives/bars/daily/options` |
 | 無い（引数なしで全期間を引き、一括より前の行が0） | `/equities/investor-types`（最古 2008-01-16）・`/indices/bars/daily/topix`（最古 2008-05-07） |
 | 決めきれない（対照も0行。週次の金曜の日付や、開示の少ない日に当たった） | `/fins/details`・`/fins/dividend`・`/fins/earnings-date`・`/markets/margin-interest` |
 
-「ある」と「決めきれない」の5本は、一括より前の期間を平日ごとに API で引いて `jq-archive-api` に保管する
-（`end=before-bulk`。データの無い日は空の応答のまま残る）。
-- 日足の一括ファイルの見出しは `Date Code O H L C UL LL Vo Va AdjFactor MO MH ML MC MUL MLL MVo MVa AO AH AL AC
-  AUL ALL AVo AVa MktCap ExRT`（29列）で、API の日足と違う。調整済み（`AdjO` など）が無く `AdjFactor` がある。
-  学習に使うときは調整済みを `AdjFactor` から作る（`data_store.readjust_bars` と同じ考え）。
-  `UL`・`LL`・`MktCap`・`ExRT` などの意味は、使う前に仕様で確かめる
+「ある」と「決めきれない」の5本は、一括より前の期間を平日ごとに API で引いて `jq-archive-api` に保管した
+（`end=before-bulk`。run 48840921813。データの無い日は空の応答のまま残る）。結果:
+
+- `/fins/details`・`/fins/dividend`・`/fins/earnings-date`・`/markets/margin-interest`: 一括より前のすべての平日で **0行**。
+  一括ファイルより前のデータは無い
+- `/equities/master`: 362日すべてに行があったが、**すべての行が引いた日と違う日付**（保管の記録の
+  「日付が引いた日と違う行」が全行）。2007-12-11〜2008-04-30 の102日を開けると、行の `Date` は1種類（2008-05-07）、
+  中身は102日とも同じだった。**probe は行の数だけを数え、行の日付を確かめていなかった**ための見誤り。
+  日付で引く種類を調べるときは、行の日付が引いた日と合っているかまで見る（api の保管は数えている）
+
+つまり、J-Quants から取れるのは一括ファイルの期間がすべてで、それより前は（契約の範囲が 2006-12-12 からでも）無い。
