@@ -24,6 +24,12 @@ on:
         description: '生データの写しのタグ（Snapshot Raw Data で作ったもの。省略可）。research/_data/snapshot/<タグ>/ に置く'
         required: false
         default: ''
+      archive:
+        description: '保管（Release jq-archive）の一括の tar を research/_data/jq_archive/ に取り出すか。convert = 変換（research/jq_archive_convert.py）が読む種別だけ（実験146）'
+        required: false
+        type: choice
+        options: ['no', 'convert']
+        default: 'no'
 
 defaults:
   run:
@@ -86,6 +92,23 @@ jobs:
           bash scripts/gh_release_download.sh data-jsf research/_data 'jsf_*' 'backup_jsf_*'
           ls -lh research/_data | tail -5
           echo "ファイル数: $(ls research/_data | wc -l)"
+
+      # 保管した J-Quants の一括（docs/JQ_ARCHIVE.md。2026-12-12 の運用者の選択「実験の流れに入力を足す（推奨）」。実験146、
+      # docs/MODEL_ADOPTION_RULES.md §120）。jq-archive も下書き（非公開）の Release なので、上の permissions（contents: write）の
+      # 鍵で読む。取り出すのは変換が読む種別の tar だけ（名前の頭は変換が --list-sources で出す）。中身はログに出さない（件数と大きさだけ）。
+      # 見つからなければ初回とみなさずに止める（GH_DOWNLOAD_REQUIRED=1）
+      - name: Download archive
+        if: inputs.archive == 'convert'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_DOWNLOAD_REQUIRED: '1'
+        run: |
+          mapfile -t SLUGS < <(python3 research/jq_archive_convert.py --list-sources)
+          if [ "${#SLUGS[@]}" -eq 0 ]; then echo "取り出す種別が分からない"; exit 1; fi
+          PATS=()
+          for s in "${SLUGS[@]}"; do PATS+=("${s}__*.tar"); done
+          bash scripts/gh_release_download.sh jq-archive research/_data/jq_archive "${PATS[@]}"
+          echo "保管の tar: $(ls research/_data/jq_archive | wc -l)件 / $(du -sh research/_data/jq_archive | cut -f1)（${#SLUGS[@]}種別）"
 
       - name: Download snapshot
         if: inputs.snapshot != ''

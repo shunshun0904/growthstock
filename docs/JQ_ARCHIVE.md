@@ -81,6 +81,11 @@ python3 -c "import json;print(len(json.load(open('MANIFEST.json'))['members']))"
 sha256sum equities/bars/daily/premium/historical/2008/equities_bars_daily_200805.csv.gz  # MANIFEST.json と照合
 ```
 
+data-raw と同じ形の年別 parquet に直すときは `research/jq_archive_convert.py`（取り込みと同じ直し方。tar の中身を MANIFEST.json の
+SHA-256 と行数で確かめ、data-raw と重なる期間で行・値を突き合わせる）。Run Experiment の入力 `archive=convert` で、変換が読む
+種別の tar だけを `research/_data/jq_archive/` に取り出せる。突き合わせの結果と、使い道（実験146）は
+docs/MODEL_ADOPTION_RULES.md §120-1。
+
 ## 保管の結果（2026-12-11〜12）
 
 | 置き場 | 束 | ファイル | 大きさ | 照合（全部落として SHA-256・gzip を確かめる） |
