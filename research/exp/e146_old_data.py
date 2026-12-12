@@ -346,12 +346,14 @@ def prepare(args) -> int:
         raise SystemExit("足す前の学習データが無い（Run Experiment の Build dataset の後で回す）")
     cols = columns()
     params = production_params(cols)
-    log("1. 保管の一括を data-raw の形に直して足す（research/jq_archive_convert.py）")
+    log("1. 保管の一括を data-raw の形に直して足す（research/jq_archive_convert.py。別のプロセスで回し、終われば使った"
+        "メモリが返る。2026-12-12 の1回目の準備は、変換と学習データ作りが同じプロセスに重なりメモリが尽きた）")
     if os.path.exists(EXT_RAW):
         shutil.rmtree(EXT_RAW)
-    rc = JC.main(["--tars", ARCHIVE, "--raw", DATA_DIR, "--out", EXT_RAW, "--report", cpath("convert.json")])
+    rc = subprocess.run([sys.executable, os.path.join(RESEARCH, "jq_archive_convert.py"), "--tars", ARCHIVE,
+                         "--raw", DATA_DIR, "--out", EXT_RAW, "--report", cpath("convert.json")]).returncode
     if rc != 0:
-        raise SystemExit("変換が失敗した")
+        raise SystemExit(f"変換が失敗した（終了コード {rc}）")
     with open(cpath("convert.json"), encoding="utf-8") as fh:
         rep = json.load(fh)
     probs = conversion_problems(rep)
@@ -399,8 +401,30 @@ def prepare(args) -> int:
             "minutes": round(elapsed_min(), 1)}
     with open(cpath("prep.json"), "w", encoding="utf-8") as fh:
         json.dump(prep, fh, ensure_ascii=False, indent=1, default=str)
-    log(f"準備が済んだ（{elapsed_min():.0f}分）。次は args=\"--stage train\"")
+    n = write_private_out()
+    log(f"準備が済んだ（{elapsed_min():.0f}分）。非公開の下書きに上げる置き場に {n}ファイル。次は args=\"--stage train\"")
     return 0
+
+
+#: 非公開の下書き（Release e146-work）に上げるもの（Run Experiment の入力 private_out=e146-work で上げる）。
+#: 運用者の選択（2026-12-12）「学習データを非公開の下書きに（推奨）」: 足す前と足した後の特徴量の分布を手元で比べるため
+PRIVATE_OUT = os.path.join(DATA_DIR, "private_out")
+PRIVATE_FILES = ("dataset_ext.parquet", "dataset_ext_meta.json", "dataset_base.parquet", "dataset_base_meta.json",
+                 "prep.json", "convert.json")
+
+
+def write_private_out(cache: str = None, out: str = None) -> int:
+    """準備の回に作ったもの（PRIVATE_FILES）を、上げる置き場に e146_ を付けた名前で写す。写した数を返す。"""
+    cache = CACHE if cache is None else cache
+    out = PRIVATE_OUT if out is None else out
+    os.makedirs(out, exist_ok=True)
+    n = 0
+    for name in PRIVATE_FILES:
+        src = os.path.join(cache, name)
+        if os.path.exists(src):
+            shutil.copy2(src, os.path.join(out, f"{TAG}_{name}"))
+            n += 1
+    return n
 
 
 # --------------------------------------------------------------------------- #
