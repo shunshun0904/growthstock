@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 """
-実験148: 画面の規則（基準ラベルの木3本 lgbm / xgb / cat の百分位がすべて95以上）に「直前60営業日に78週高値の更新なし」を
+実験149: 画面の規則（基準ラベルの木3本 lgbm / xgb / cat の百分位がすべて95以上）に「直前60営業日に78週高値の更新なし」を
 足すと、選ぶ銘柄の成績はどう変わるか。本番の out-of-fold で測る（学習しない）。検証だけ。本番は変えない。
 
-いきさつ: 実験147（docs/MODEL_ADOPTION_RULES.md §121）で、ブレイクの間隔を 60営業日にして学習し直す案は判定 (i)(ii) を満たさず、
+いきさつ: 実験148（docs/MODEL_ADOPTION_RULES.md §122）で、ブレイクの間隔を 60営業日にして学習し直す案は判定 (i)(ii) を満たさず、
 (iii)「学習はいまのまま、規則の行を間隔60 の行（D60）に絞る」が立った（lgbm 1本が95以上の規則で、1取引 +0.69% → +1.13%・
 窓ごとの差 +1.05 ± 0.53pt、上 7/9）。運用者の選択（2026-12-08、AskUserQuestion）:「3本の規則で確かめる」（画面の規則は3本
 すべて95以上なので）。回す前に件数だけを数えて伝えた（54か月で約250件・月4〜5件、その半分近くが直近の1窓、D60 は約54%、
-差の見分けの目安 SE 約1.5pt）うえで、判定は「(iii)と同じ形で回す」（§122）。
-番号: はじめ実験136（e136_rule_gap60.py・§107）として書き、公開側と番号が衝突したので 148 に振り直した（§121 の注記）。
+差の見分けの目安 SE 約1.5pt）うえで、判定は「(iii)と同じ形で回す」（§123）。
+番号: はじめ実験136（e136_rule_gap60.py・§107）として書き、公開側と番号が衝突したので 149 に振り直した（§122 の注記）。
 
 データ
   本番の3本の out-of-fold（週次の再学習が Release data-raw に上げた fixed_return_v1_* を、research/model の meta.json の
   SHA-256 と突き合わせて読む = live_track.find_oof。合わなければ止める）。ラベルは本番の +10%（fixed_return_v1）
-  D60 = いまの表（間隔20）のうち base_length が 60 を超えるか欠測の行（実験147 と同じ。間隔60 で作り直した表と同じ行）
+  D60 = いまの表（間隔20）のうち base_length が 60 を超えるか欠測の行（実験148 と同じ。間隔60 で作り直した表と同じ行）
   窓 = 本番の out-of-fold と同じ作り（36/6/6か月・エンバーゴ20営業日・ずらし0）。百分位は前向き（テスト窓より前の窓の
-  out-of-fold の分布。前の窓 2つ以上。実験88・90・147 と同じ）
+  out-of-fold の分布。前の窓 2つ以上。実験88・90・148 と同じ）
   規則 = 3本の前向きの百分位の最小が 95 以上。出口 = +10% の指値・届かなければ20営業日目の終値（画面と同じ）
   取引の形 = 画面と同じ（1日に3本の最小の百分位が高い順に上位2件・同点は lgbm のスコア順、3枠・先着、発火の数では見送らない）。
   条件を足すときは、D60 の行だけを候補にして同じ回し方をする（外れた行は枠を使わない）
@@ -32,7 +32,7 @@
 出すもの（公開ログには件数・割合・日付・平均だけ。銘柄・1件ごとの値は出さない）
   0. 確かめ  1. 規則の行  2. 取引の形  3. 窓ごとの差・並べ替え検定  4. 判定  5. 参考
 
-    exp=e148_rule_gap60.py
+    exp=e149_rule_gap60.py
 """
 from __future__ import annotations
 
@@ -56,12 +56,12 @@ import e82_and_rule_variants as E82  # noqa: E402
 import e83_tp10_rule as E83  # noqa: E402
 import e88_breaks_returns as E88  # noqa: E402
 import e90_close_breakout as E90  # noqa: E402
-import e147_cooldown60 as E147  # noqa: E402
+import e148_cooldown60 as E148  # noqa: E402
 
 OOF_DIR = os.path.join(lab.DATA_DIR, "oof")
-TAG = "e148"
+TAG = "e149"
 MODELS = tuple(LT.RULE_MODELS)          # 画面の規則の3本（lgbm / xgb / cat）
-NEW_GAP = E147.NEW_GAP                  # 60
+NEW_GAP = E148.NEW_GAP                  # 60
 RULE_LINE = LT.AGREE_PCT                # 95
 TP = LT.TAKE_PROFIT                     # +10%
 MIN_GROUP = E82.MIN_GROUP               # 窓ごとの比較で、群に要る行（5）
@@ -131,8 +131,8 @@ def prepare():
     fr = fr.sort_values(["Date", "Code"], kind="mergesort").reset_index(drop=True)
     log(f"[data] lab.frame {len(fr):,}行 / {time.time()-t0:.0f}秒")
     print("\n■ 0. 確かめ")
-    checks = {"population": E147.check_population(fr)}
-    m60 = E147.gap_mask(fr)
+    checks = {"population": E148.check_population(fr)}
+    m60 = E148.gap_mask(fr)
     k60 = pd.MultiIndex.from_frame(fr.loc[m60, ["Code", "Date"]])
 
     prods, info = load_prod()
@@ -209,7 +209,7 @@ def screen_frame(prods: dict, pop_frame: pd.DataFrame, bars: pd.DataFrame, ck: p
 
 def measure(ft: pd.DataFrame, bar_days, n_perm: int = N_PERM, seed: int = SEED) -> dict:
     """規則の行（全体・D60・D20だけ）、取引の形（絞らない・D60 に絞る）、窓ごとの差、並べ替え検定、帯ごとの差。"""
-    months = E82.n_months(ft)        # 実験90・147 と同じ数え方（候補のある月）。D60 に絞った取引の形も同じ分母
+    months = E82.n_months(ft)        # 実験90・148 と同じ数え方（候補のある月）。D60 に絞った取引の形も同じ分母
     rule = ft[ft["min_K15"].to_numpy(dtype=float) >= RULE_LINE]
     c = rule["common"].to_numpy(dtype=bool)
     rec = {"rows": int(len(ft)), "windows": sorted(int(w) for w in ft["window"].unique()), "months": months,
@@ -241,7 +241,7 @@ def measure(ft: pd.DataFrame, bar_days, n_perm: int = N_PERM, seed: int = SEED) 
 
 
 def judge(rec: dict) -> dict:
-    """回す前に決めた判定（実験147 の (iii) と同じ形）。"""
+    """回す前に決めた判定（実験148 の (iii) と同じ形）。"""
     d = rec["pairs"]["A60-A"]
     one = bool(d.get("n") and np.isfinite(d["mean"]) and d["mean"] > 0 and d["wins"] >= d["n"] // 2 + 1)
     t, t60 = rec["trade"], rec["trade60"]
@@ -354,7 +354,7 @@ def report(rec: dict, ref: dict) -> dict:
         print(f"    {LT._l(name, 10)} {b['n']:>6,}件  D60 {b['n60']:>5,}件 {_p(b['m60']):>8}  D20だけ "
               f"{b['n20']:>5,}件 {_p(b['m20']):>8}  差 {_f(diff)}pt")
     for key, title in (("screen", "(b) 画面と同じ百分位（out-of-fold 全体。後の窓の分布も使う）"),
-                       ("lgbm", "(c) lgbm 1本が95以上（前向き。実験147 の A に近い形・本番の lgbm）")):
+                       ("lgbm", "(c) lgbm 1本が95以上（前向き。実験148 の A に近い形・本番の lgbm）")):
         r = ref.get(key)
         if not r:
             continue
@@ -377,12 +377,12 @@ def report(rec: dict, ref: dict) -> dict:
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="実験148: 画面の規則に「直前60営業日に更新なし」を足す（本番の out-of-fold で）")
+    ap = argparse.ArgumentParser(description="実験149: 画面の規則に「直前60営業日に更新なし」を足す（本番の out-of-fold で）")
     ap.add_argument("--perm", type=int, default=N_PERM)
     args = ap.parse_args(argv)
     t00 = time.time()
     print("=" * 78)
-    print(f"実験148 画面の規則（{' / '.join(MODELS)} がすべて {RULE_LINE:g} 以上）に「直前{NEW_GAP}営業日に更新なし」を"
+    print(f"実験149 画面の規則（{' / '.join(MODELS)} がすべて {RULE_LINE:g} 以上）に「直前{NEW_GAP}営業日に更新なし」を"
           "足したら（本番の out-of-fold・学習しない・本番は変えない）")
     print("=" * 78)
     fr, prods, k60, bars, checks = prepare()
