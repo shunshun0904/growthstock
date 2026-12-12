@@ -290,5 +290,17 @@ class TrainFlow(unittest.TestCase):
                 E.CACHE, E.columns = old_cache, old_cols
 
 
+class PrivateOut(unittest.TestCase):
+    def test_copies_only_known_files_with_prefix(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = os.path.join(td, "cache")
+            out = os.path.join(td, "out")
+            os.makedirs(cache)
+            for name in ("dataset_ext.parquet", "prep.json", "oof_lgbm_A_sh0_s42_x.parquet"):
+                open(os.path.join(cache, name), "w").close()
+            self.assertEqual(E.write_private_out(cache, out), 2)
+            self.assertEqual(sorted(os.listdir(out)), ["e146_dataset_ext.parquet", "e146_prep.json"])
+
+
 if __name__ == "__main__":
     unittest.main()

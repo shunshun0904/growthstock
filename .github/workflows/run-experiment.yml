@@ -30,6 +30,12 @@ on:
         type: choice
         options: ['no', 'convert']
         default: 'no'
+      private_out:
+        description: '実験が research/_data/private_out/ に書いたファイルを、非公開の下書きの Release に上げるか（名前に run の ID を付ける。上書きしない）。e146-work = 実験146 の学習データ（足す前と後の分布を手元で比べるため）'
+        required: false
+        type: choice
+        options: ['no', 'e146-work']
+        default: 'no'
 
 defaults:
   run:
@@ -134,6 +140,25 @@ jobs:
           restore-keys: |
             exp-oof-${{ steps.exp.outputs.name }}-
 
+      # 実験146 の準備の回（archive=convert）は、2008年からの株価（約1,640万行）で学習データを作る。build_dataset は全期間の
+      # 株価の表（約8GB）を最後まで持ち、途中の年ごとの集計でもう1つ複製するので、16GB のランナーでは足りない
+      # （2026-12-12 の run 48951385341 が「hosted runner lost communication」で落ちた。手元でも同じ所で OOM）。
+      # 本番の build_dataset は変えず、この回だけスワップを足す（docs/MODEL_ADOPTION_RULES.md §120-1）
+      - name: Add swap
+        if: inputs.archive == 'convert'
+        run: |
+          free -m
+          f=/mnt/experiment.swap
+          if ! sudo fallocate -l 24G "$f" 2>/dev/null; then
+            f=/experiment.swap
+            sudo fallocate -l 16G "$f"
+          fi
+          sudo chmod 600 "$f"
+          sudo mkswap "$f" > /dev/null
+          sudo swapon "$f"
+          free -m
+          swapon --show
+
       - name: Build dataset
         run: |
           mkdir -p research/_data/oof
@@ -147,6 +172,31 @@ jobs:
           # 引数も入力なので、配列に展開してから渡す（eval しない）
           read -r -a ARGV <<< "$EXP_ARGS"
           python3 "research/exp/$EXP" "${ARGV[@]}" 2>&1 | tee exp.log
+
+      # 銘柄ごとの値を含むファイル（学習データなど）は、公開の成果物には上げない。非公開の下書きの Release にだけ上げる
+      # （運用者の選択 2026-12-12「学習データを非公開の下書きに（推奨）」）。下書きでなければ上げずに止める
+      # （gh_release_ensure.sh の GH_ENSURE_DRAFT=1・gh_release_upload.sh の GH_UPLOAD_REQUIRE_DRAFT=1）。名前に run の ID を
+      # 付けるので、前の回のファイルは上書きしない。ログには件数と大きさだけ
+      - name: Upload private outputs
+        if: success() && inputs.private_out != 'no'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.private_out }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          d=research/_data/private_out
+          if [ ! -d "$d" ] || [ -z "$(ls -A "$d")" ]; then
+            echo "上げるファイルが無い"
+            exit 0
+          fi
+          up=$(mktemp -d)
+          for f in "$d"/*; do
+            b=$(basename "$f")
+            cp "$f" "$up/${b%.*}__run${RUN_ID}.${b##*.}"
+          done
+          GH_ENSURE_DRAFT=1 bash scripts/gh_release_ensure.sh "$TAG" "$TAG" "実験の作業用（非公開の下書き。公開しない）"
+          GH_UPLOAD_REQUIRE_DRAFT=1 bash scripts/gh_release_upload.sh "$TAG" "$up"/*
+          echo "非公開の下書き $TAG に上げた: $(ls "$up" | wc -l)件 / $(du -sh "$up" | cut -f1)"
 
       - name: Summary
         if: always()
