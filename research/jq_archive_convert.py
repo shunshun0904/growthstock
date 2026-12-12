@@ -495,12 +495,18 @@ def _row_strings(df: pd.DataFrame, cols: Sequence[str]) -> pd.Series:
 
 
 def compare_rows(bulk: pd.DataFrame, raw: pd.DataFrame, cols: Sequence[str]) -> dict:
-    """鍵の無い種別（行まるごとが鍵）: 行の多重集合で突き合わせる。"""
+    """
+    鍵の無い種別（行まるごとが鍵）: 行の多重集合で突き合わせる。あわせて、まったく同じ行の重なりを除いた「行の種類」でも数える
+    （uniq_*。data-raw には同じ行が二重に入った日がある。2026-12-11 の信用規制。docs/MODEL_ADOPTION_RULES.md §120-1）。
+    """
     cb = collections.Counter(_row_strings(bulk, cols))
     cr = collections.Counter(_row_strings(raw, cols))
     both = sum(min(n, cr[k]) for k, n in cb.items())
+    ub, ur = set(cb), set(cr)
     return {"bulk": int(sum(cb.values())), "raw": int(sum(cr.values())), "both": int(both),
-            "bulk_only": int(sum(cb.values()) - both), "raw_only": int(sum(cr.values()) - both), "cols": {}}
+            "bulk_only": int(sum(cb.values()) - both), "raw_only": int(sum(cr.values()) - both),
+            "uniq_bulk": len(ub), "uniq_raw": len(ur), "uniq_bulk_only": len(ub - ur), "uniq_raw_only": len(ur - ub),
+            "cols": {}}
 
 
 def load_raw(raw_dir: str, kind: str, years: Optional[Sequence[int]] = None,
@@ -646,6 +652,8 @@ def convert_kind(kind: str, tars_dir: str, raw_dir: str, trade_days: Sequence[dt
     cols = [c for c in tmpl.columns]
     years = [y for y in raw_years(raw_dir, kind) if cutoff.year <= y <= pd.Timestamp(last).year]
     agg: dict = {"bulk": 0, "raw": 0, "both": 0, "bulk_only": 0, "raw_only": 0, "cols": {}, "by_year": {}}
+    if key is None:
+        agg.update({"uniq_bulk": 0, "uniq_raw": 0, "uniq_bulk_only": 0, "uniq_raw_only": 0})
     for y in years:
         r = pd.read_parquet(data_store.year_path(raw_dir, kind, y))
         r = r[[c for c in r.columns if c in tmpl.dtypes]]
@@ -656,8 +664,10 @@ def convert_kind(kind: str, tars_dir: str, raw_dir: str, trade_days: Sequence[dt
             b = b[b[date_col].isin(set(pd.to_datetime(r[date_col])))]
         res = compare_keyed(b, r, list(key), cols) if key is not None else compare_rows(b, r, cols)
         agg["by_year"][str(y)] = {k: res[k] for k in ("bulk", "raw", "both", "bulk_only", "raw_only")}
-        for k in ("bulk", "raw", "both", "bulk_only", "raw_only"):
-            agg[k] += res[k]
+        for k in ("bulk", "raw", "both", "bulk_only", "raw_only", "uniq_bulk", "uniq_raw", "uniq_bulk_only",
+                  "uniq_raw_only"):
+            if k in res and k in agg:
+                agg[k] += res[k]
         for c, v in res["cols"].items():
             acc = agg["cols"].setdefault(c, {"same": 0, "fmt": 0, "both_na": 0, "one_na": 0, "empty_vs_na": 0,
                                              "diff": 0, "max_rel": 0.0})
@@ -799,6 +809,9 @@ def print_record(rec: dict) -> None:
     c = rec["compare"]
     print(f"  重なる期間 {rec['overlap'][0]}〜{rec['overlap'][1]}: 一括 {c['bulk']:,}行 / data-raw {c['raw']:,}行 / "
           f"両方 {c['both']:,} / 一括だけ {c['bulk_only']:,} / data-raw だけ {c['raw_only']:,}")
+    if "uniq_raw" in c:
+        print(f"  まったく同じ行の重なりを除くと: 一括 {c['uniq_bulk']:,}種 / data-raw {c['uniq_raw']:,}種 / 一括だけ "
+              f"{c['uniq_bulk_only']:,} / data-raw だけ {c['uniq_raw_only']:,}")
     odd = {y: v for y, v in c["by_year"].items() if v["bulk_only"] or v["raw_only"]}
     if odd:
         print("  片方だけの行がある年: " + " ".join(f"{y}(一括だけ {v['bulk_only']:,}・data-raw だけ {v['raw_only']:,})"
@@ -836,8 +849,19 @@ def print_record(rec: dict) -> None:
         print("  書いた: " + " ".join(f"{w['year']}({w['rows']:,}行・うち data-raw {w['raw_rows']:,})" for w in rec["written"]))
 
 
+def source_names() -> List[str]:
+    """変換が読む一括のファイルの名前の頭（tar の <slug>__*.tar）。Run Experiment が保管から取り出すものを決めるのに使う。"""
+    return sorted({slug for slug, _ in SOURCES.values()} | {CALENDAR_SOURCE})
+
+
 def main(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="保管の一括ファイルを data-raw の形に直して古い年を足す（実験146）")
+    if argv is None:
+        argv = sys.argv[1:]
+    if list(argv) == ["--list-sources"]:
+        print("\n".join(source_names()))
+        return 0
+    ap = argparse.ArgumentParser(description="保管の一括ファイルを data-raw の形に直して古い年を足す（実験146）。"
+                                             "--list-sources だけを渡すと、読む tar の名前の頭を1行ずつ出す")
     ap.add_argument("--tars", required=True, help="jq-archive の一括の tar を置いた場所")
     ap.add_argument("--raw", required=True, help="取り込み済みの data-raw（年別 parquet）")
     ap.add_argument("--out", default=None, help="data-raw の写しに古い年を足して書く場所（空であること）")

@@ -282,6 +282,7 @@ class MarginAlert(Base):
         self.assertEqual(rec["read"]["まったく同じ行（1行にした）"], 1)
         # 行まるごとで突き合わせる（"12.30" と "12.3" は数として同じなので同じ行）
         self.assertEqual((rec["compare"]["both"], rec["compare"]["bulk_only"], rec["compare"]["raw_only"]), (1, 0, 0))
+        self.assertEqual((rec["compare"]["uniq_bulk_only"], rec["compare"]["uniq_raw_only"]), (0, 0))
         out = pd.read_parquet(os.path.join(self.out, "marginalert_2016.parquet"))
         old = out[out["PubDate"] < "2016-10-01"].iloc[0]
         self.assertEqual(dict(old["PubReason"]), {"Restricted": "0", "DailyPublication": "1"})
@@ -309,6 +310,12 @@ class Compare(unittest.TestCase):
         self.assertEqual((r["same"], r["diff"], r["both_na"], r["one_na"]), (2, 1, 1, 1))
         self.assertAlmostEqual(r["max_rel"], 0.2)
 
+    def test_rows_counts_duplicates_separately(self):
+        b = pd.DataFrame({"a": ["x", "y"], "n": [1.0, 2.0]})
+        r = pd.DataFrame({"a": ["x", "y", "y"], "n": [1.0, 2.0, 2.0]})    # data-raw に同じ行が二重
+        res = C.compare_rows(b, r, ["a", "n"])
+        self.assertEqual((res["both"], res["raw_only"], res["uniq_raw_only"], res["uniq_bulk_only"]), (2, 1, 0, 0))
+
     def test_text(self):
         a = pd.Series(["12.30", "x", "", None, "y"], dtype=object)
         b = pd.Series(["12.3", "x", None, None, "z"], dtype=object)
@@ -327,6 +334,14 @@ class Main(Base):
     def test_needs_out_or_check_only(self):
         with self.assertRaises(SystemExit):
             C.main(["--tars", self.tars, "--raw", self.raw])
+
+    def test_list_sources_for_the_workflow(self):
+        names = C.source_names()
+        self.assertIn("equities_bars_daily", names)
+        self.assertIn("indices_bars_daily_topix", names)
+        self.assertIn("markets_calendar", names)
+        self.assertEqual(len(names), len(C.SOURCES) + 1)
+        self.assertEqual(C.main(["--list-sources"]), 0)
 
     def test_check_only_writes_nothing(self):
         header = ["Date", "O", "H", "L", "C"]
