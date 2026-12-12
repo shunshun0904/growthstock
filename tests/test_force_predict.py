@@ -56,9 +56,10 @@ def november(holidays=(dt.date(2026, 11, 3), dt.date(2026, 11, 23)), end=dt.date
 
 class TestWeekendHold(unittest.TestCase):
     """
-    次の営業日が週末の学習（土曜）の後になる日は、その土曜の 14:00 JST まで予測しない（運用者の選択 2026-11-15「金曜の夜は
-    やめる」、2026-11-20「土曜20時まで止める」、2026-11-21「最後の予測を15時」「土曜14時まで止める（推奨）」）。1つの日付に
-    予測は1つのまま（土曜の午後の予測がその日の最初の予測になる）。土曜の午前に動いても、学習前の古いモデルでは出さない。
+    次の営業日が週末の学習（土曜）の後になる日は、その土曜の 11:00 JST まで予測しない（運用者の選択 2026-11-15「金曜の夜は
+    やめる」、2026-11-20「土曜20時まで止める」、2026-11-21「最後の予測を15時」「土曜14時まで止める（推奨）」、2026-12-12
+    「0時、4時、8時、12時」「土曜11時まで止める（推奨）」）。1つの日付に予測は1つのまま（土曜 12:00 の予測がその日の最初の
+    予測になる）。土曜の学習の間（00:00〜10:59）に動いても、学習前の古いモデルでは出さない。
     """
 
     def gate(self, now_jst, last_bar, as_of, cal=None, force="false"):
@@ -87,23 +88,24 @@ class TestWeekendHold(unittest.TestCase):
     def test_friday_night_waits_for_saturday_afternoon(self):
         out = self.gate((2026, 11, 13, 18, 50), self.FRI, self.THU)
         self.assertEqual(out["run"], "false")
-        self.assertIn("2026-11-14 土曜の 14:00 以降", out["reason"])
+        self.assertIn("2026-11-14 土曜の 11:00 以降", out["reason"])
         self.assertEqual(out["stale"], "false")          # 取り込みは揃っている（赤にしない）
 
-    def test_saturday_before_2pm_still_waits(self):
-        """土曜の 00:00（+15% の学習）・06:00（+10%）・12:00（ランキング）の間は、古いモデルで出さない。"""
-        for hm in ((0, 30), (6, 0), (9, 0), (12, 0), (13, 59)):
+    def test_saturday_before_11am_still_waits(self):
+        """土曜の 00:00（+15% の学習）・04:00（+10%）・08:00（ランキング）の間は、古いモデルで出さない。"""
+        for hm in ((0, 30), (4, 0), (7, 40), (8, 0), (10, 59)):
             with self.subTest(hm=hm):
                 self.assertEqual(self.gate((2026, 11, 14) + hm, self.FRI, self.THU)["run"], "false")
 
-    def test_saturday_afternoon_predicts_friday(self):
-        for hm in ((14, 0), (15, 0), (21, 0), (23, 50)):
+    def test_saturday_from_11am_predicts_friday(self):
+        for hm in ((11, 0), (12, 0), (15, 0), (21, 0), (23, 50)):
             with self.subTest(hm=hm):
                 out = self.gate((2026, 11, 14) + hm, self.FRI, self.THU)
                 self.assertEqual(out["run"], "true")
                 self.assertIn("未予測の日足がある", out["reason"])
 
     def test_after_saturday_prediction_does_not_repredict(self):
+        self.assertEqual(self.gate((2026, 11, 14, 12, 30), self.FRI, self.FRI)["run"], "false")
         self.assertEqual(self.gate((2026, 11, 14, 15, 30), self.FRI, self.FRI)["run"], "false")
         self.assertEqual(self.gate((2026, 11, 14, 23, 50), self.FRI, self.FRI)["run"], "false")
         self.assertEqual(self.gate((2026, 11, 15, 9, 0), self.FRI, self.FRI)["run"], "false")
@@ -129,8 +131,8 @@ class TestWeekendHold(unittest.TestCase):
         out = self.gate((2026, 11, 20, 18, 50), fri, dt.date(2026, 11, 19))
         self.assertEqual(out["run"], "false")
         self.assertIn("2026-11-24", out["reason"])                  # 次の営業日は火曜 11/24
-        self.assertEqual(self.gate((2026, 11, 21, 13, 0), fri, dt.date(2026, 11, 19))["run"], "false")
-        self.assertEqual(self.gate((2026, 11, 21, 15, 0), fri, dt.date(2026, 11, 19))["run"], "true")
+        self.assertEqual(self.gate((2026, 11, 21, 10, 0), fri, dt.date(2026, 11, 19))["run"], "false")
+        self.assertEqual(self.gate((2026, 11, 21, 12, 0), fri, dt.date(2026, 11, 19))["run"], "true")
         self.assertEqual(self.gate((2026, 11, 23, 18, 50), fri, fri)["run"], "false")   # 祝日の夜は新しい日足が無い
 
     def test_friday_holiday_moves_thursday_to_saturday_afternoon(self):
@@ -139,9 +141,9 @@ class TestWeekendHold(unittest.TestCase):
         out = self.gate((2026, 11, 26, 18, 50), thu, dt.date(2026, 11, 25), cal=cal)
         self.assertEqual(out["run"], "false")
         self.assertIn("2026-11-30", out["reason"])                  # 次の営業日は月曜 11/30
-        self.assertIn("2026-11-28 土曜の 14:00 以降", out["reason"])
-        self.assertEqual(self.gate((2026, 11, 28, 12, 0), thu, dt.date(2026, 11, 25), cal=cal)["run"], "false")
-        self.assertEqual(self.gate((2026, 11, 28, 15, 0), thu, dt.date(2026, 11, 25), cal=cal)["run"], "true")
+        self.assertIn("2026-11-28 土曜の 11:00 以降", out["reason"])
+        self.assertEqual(self.gate((2026, 11, 28, 10, 30), thu, dt.date(2026, 11, 25), cal=cal)["run"], "false")
+        self.assertEqual(self.gate((2026, 11, 28, 12, 0), thu, dt.date(2026, 11, 25), cal=cal)["run"], "true")
 
     def test_force_is_not_held(self):
         self.assertEqual(self.gate((2026, 11, 13, 18, 50), self.FRI, self.FRI, force="true")["run"], "true")
@@ -152,13 +154,13 @@ class TestWeekendHold(unittest.TestCase):
         self.assertEqual(self.gate((2026, 11, 13, 18, 50), self.FRI, self.THU, cal=cal)["run"], "true")
 
     def test_long_holiday_uses_the_last_saturday(self):
-        """連休で土曜が2つあれば、次の営業日に近いほうの土曜の 14:00 まで待つ。"""
+        """連休で土曜が2つあれば、次の営業日に近いほうの土曜の 11:00 まで待つ。"""
         hol = tuple(dt.date(2026, 11, d) for d in (3, 16, 17, 18, 19, 20, 23))
         cal = november(holidays=hol)
         fri = dt.date(2026, 11, 13)                                 # 次の営業日は 11/24（火）
         self.assertEqual(self.gate((2026, 11, 14, 21, 0), fri, self.THU, cal=cal)["run"], "false")
-        self.assertEqual(self.gate((2026, 11, 21, 13, 0), fri, self.THU, cal=cal)["run"], "false")
-        self.assertEqual(self.gate((2026, 11, 21, 15, 0), fri, self.THU, cal=cal)["run"], "true")
+        self.assertEqual(self.gate((2026, 11, 21, 10, 0), fri, self.THU, cal=cal)["run"], "false")
+        self.assertEqual(self.gate((2026, 11, 21, 12, 0), fri, self.THU, cal=cal)["run"], "true")
 
 
 class TestNextTradingDay(unittest.TestCase):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-実験137（research/exp/e137_cooldown60.py）の部品。データには触らない（作りものの表で確かめる）。
+実験147（research/exp/e147_cooldown60.py）の部品。データには触らない（作りものの表で確かめる）。
 
 - 決めたこと: LightGBM だけ・探索は本番の週次と同じ（50試行・5分割・year_cap_date・PR-AUC）・ずらし 0/2/4・種3つ・
   判定は実験90 と同じ（§7 / 規則の B−A / 軽い代わり）・土台は回した時点の既定 373列（名前で固定）・本番の間隔は 20 のまま
@@ -11,7 +11,7 @@
 - 一通り: 作りものの表で、探索（差し替え）→ 腕ごとの out-of-fold → 規則の成績 → 報告が最後まで通る。学習の行は腕どおり。
   2回目は保存した探索・out-of-fold を読む。上限を過ぎたら新しい計算を始めない
 
-  python3 -m unittest tests.test_e137_cooldown60
+  python3 -m unittest tests.test_e147_cooldown60
 """
 import contextlib
 import io
@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.join(ROOT, "research"))
 sys.path.insert(0, os.path.join(ROOT, "research", "exp"))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
-import e137_cooldown60 as E  # noqa: E402
+import e147_cooldown60 as E  # noqa: E402
 import build_dataset as B  # noqa: E402
 import features as F  # noqa: E402
 import tuning  # noqa: E402
@@ -242,7 +242,7 @@ class TestRunAndReport(unittest.TestCase):
         self.mp = E.placebo_mask(self.df, self.m60)
         self.stamp = {"rows": len(self.df), "key": E.data_key(self.df)}
         self.cutoff = pd.Timestamp("2022-12-31")
-        self.patches = [mock.patch.object(E, "OOF_DIR", self.tmp), mock.patch.object(E, "TAG", "t137"),
+        self.patches = [mock.patch.object(E, "OOF_DIR", self.tmp), mock.patch.object(E, "TAG", "t147"),
                         mock.patch.object(E, "DEADLINE", None), mock.patch.object(E, "TIMED_OUT", False)]
         for p in self.patches:
             p.start()
@@ -277,7 +277,7 @@ class TestRunAndReport(unittest.TestCase):
         # 評価は D60 の行だけ
         k60 = E.keys_of(self.df[self.m60])
         self.assertTrue(E.keys_of(E.on_rows(res["prod"]["A"], k60)).isin(k60).all())
-        with open(os.path.join(self.tmp, "t137_summary.json"), encoding="utf-8") as fh:
+        with open(os.path.join(self.tmp, "t147_summary.json"), encoding="utf-8") as fh:
             self.assertIn("verdict", json.load(fh))
         # 2回目は保存した探索・out-of-fold を読む（探索も学習もしない）
         with contextlib.redirect_stdout(io.StringIO()), \
