@@ -181,6 +181,10 @@ LVS_WINDOWS = (20, 60, 250)
 #: 提出の件数（lvs_n_*）と提出日からの日数（lvs_days）は、どちらでも同じ。
 LVS_SAME_DAY = "asis"
 LVS_SAME_DAY_RULES = ("asis", "max_ratio")
+#: 実験147 の ①（docs/MODEL_ADOPTION_RULES.md §121）。True なら、提出の件数（lvs_n_*）を、元データの始まり（大量保有の
+#: 最初の提出日）より前の行と、窓がそれより前にかかる行で欠測にする。本番は False（0 で入る）。
+#: build_dataset が LVS_COUNT_COVERAGE（SWEEP_LVS_COUNT_COVERAGE）をここに写す
+LVS_COUNT_FROM_COVERAGE = False
 
 
 def _lvs_one_per_day(d: pd.DataFrame) -> pd.DataFrame:
@@ -198,7 +202,7 @@ def _lvs_one_per_day(d: pd.DataFrame) -> pd.DataFrame:
 
 
 def large_volume(samples: pd.DataFrame, data_dir: str = DATA_DIR,
-                 same_day: Optional[str] = None) -> pd.DataFrame:
+                 same_day: Optional[str] = None, from_coverage: Optional[bool] = None) -> pd.DataFrame:
     """
     直近の大量保有報告書の保有比率・前回比と、過去N日の提出回数。
 
@@ -206,7 +210,10 @@ def large_volume(samples: pd.DataFrame, data_dir: str = DATA_DIR,
     報告義務は5%超の取得・1%以上の増減なので、**提出そのものがイベント**。
 
     same_day は同じ日に2件以上あるときの選び方（LVS_SAME_DAY_RULES）。None なら LVS_SAME_DAY。
+    from_coverage は件数を元データの始まりから数えるか（LVS_COUNT_FROM_COVERAGE。None ならそれ）。
     """
+    if from_coverage is None:
+        from_coverage = LVS_COUNT_FROM_COVERAGE
     rule = LVS_SAME_DAY if same_day is None else same_day
     if rule not in LVS_SAME_DAY_RULES:
         raise ValueError(f"未知の選び方: {rule}（{LVS_SAME_DAY_RULES}）")
@@ -238,8 +245,14 @@ def large_volume(samples: pd.DataFrame, data_dir: str = DATA_DIR,
 
     # 過去N営業日の提出回数。日数ではなく暦日で数える（提出は休日も届く）
     ev = d[["Code", "SubDate"]].assign(_one=1)
+    first = d["SubDate"].min()
+    dates = pd.to_datetime(samples["Date"]).to_numpy()
     for w in LVS_WINDOWS:
         cnt = _count_in_window(samples, ev, "SubDate", w)
+        if from_coverage:
+            # 窓は (Date - w日, Date]。最初の日 Date - w + 1日 が元データの始まりより前なら、数えきれていない
+            short = dates - np.timedelta64(w, "D") + np.timedelta64(1, "D") < np.datetime64(first)
+            cnt = np.where(short, np.nan, cnt)
         out[f"lvs_n_{w}"] = cnt
     return out
 
