@@ -3,7 +3,7 @@
   "name": "直近5営業日のランキング学習",
   "short": "LTR5",
   "note": "LambdaRank。判断日ごとに、その日までの直近5営業日の候補を1つの組にして、判断日の翌営業日の寄りで買い20営業日目の終値で売った収益の順番を学ぶ（実験117 の W5）。組の中の順位だけを使い、買いの規則には使わない（参考。3条件・4条件）",
-  "trainedAt": "2026-12-05T03:53:14.013713+00:00",
+  "trainedAt": "2026-12-12T04:17:43.182875+00:00",
   "kind": "lambdarank",
   "target": "判断日までの直近5営業日の候補の組の中の、判断日の翌営業日の寄りで買い20営業日目の終値で売った収益の10分位（0〜9）",
   "nGrades": 10,
@@ -414,24 +414,24 @@
     "subsample_freq": 1,
     "n_jobs": -1,
     "verbose": -1,
-    "learning_rate": 0.03584099750296219,
-    "num_leaves": 9,
-    "min_child_samples": 14,
-    "subsample": 0.8185363088728608,
-    "colsample_bytree": 0.510118087645963,
-    "reg_alpha": 2.059617117951035,
-    "reg_lambda": 8.418601595227564
+    "learning_rate": 0.01888937073478553,
+    "num_leaves": 14,
+    "min_child_samples": 10,
+    "subsample": 0.5105293614188624,
+    "colsample_bytree": 0.30283185894245335,
+    "reg_alpha": 7.071885904081556,
+    "reg_lambda": 1.377127057968726e-08
   },
   "seed": 42,
-  "nTrain": 111369,
-  "nDays": 2093,
+  "nTrain": 111664,
+  "nDays": 2098,
   "trainFrom": "2018-04-03",
-  "trainTo": "2026-11-05",
-  "nOof": 83278,
-  "oofFolds": 11,
+  "trainTo": "2026-11-12",
+  "nOof": 83716,
+  "oofFolds": 12,
   "oofMetrics": {
-    "ndcg5": 0.5566,
-    "ndcg5CodeOrder": 0.5212
+    "ndcg5": 0.5487,
+    "ndcg5CodeOrder": 0.5215
   },
   "checks": {
     "moveCols": {
@@ -439,7 +439,7 @@
       "same": 300
     },
     "sameDay": {
-      "rows": 22348,
+      "rows": 22392,
       "mismatch": 0
     }
   },
@@ -450,24 +450,24 @@
     "n_splits": 5,
     "n_trials": 50,
     "seed": 0,
-    "best_trial": 19,
-    "ndcg": 0.5802,
+    "best_trial": 13,
+    "ndcg": 0.5792,
     "ndcg_folds": [
-      0.5839,
-      0.5879,
-      0.5904,
-      0.5612,
-      0.5777
+      0.5849,
+      0.6008,
+      0.5756,
+      0.5591,
+      0.5754
     ],
-    "n_rows": 92139,
-    "n_days": 1832,
+    "n_rows": 92392,
+    "n_days": 1836,
     "train_from": "2018-04-03",
-    "train_to": "2025-10-07",
-    "minutes": 25.6
+    "train_to": "2025-10-14",
+    "minutes": 40.3
   },
-  "tuningSource": "週次の探索（Retrain Weekly run 47471061422・6def185。2025-10-07 までの組の行 92,139件・50試行・5分割・目的は検証分割の組の中の NDCG@5）",
+  "tuningSource": "週次の探索（Retrain Weekly run 48922785574・3de6792。2025-10-14 までの組の行 92,392件・50試行・5分割・目的は検証分割の組の中の NDCG@5）",
   "artifactHashes": {
-    "model.joblib": "704e5db382bec69e59f0709460c6d687e073ff2c1dac5eb06ff49c7e4afadb4c",
-    "oof.parquet": "82c5a5d4c5fbe4d2f8a628c439229352a704442982bfdd7dfb782ae64da71bb1"
+    "model.joblib": "b83bcf07db811dc249d10bc2e2a750870b7a4a900886410f2c54c16d4a0176b8",
+    "oof.parquet": "7dfced6c6aaa83791ba79d8adf422562f91a631b95681ccf053fcd76ddaf118c"
   }
 }
