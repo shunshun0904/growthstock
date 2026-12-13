@@ -60,6 +60,10 @@ KEY = "jq_code"
 LAGS = (1, 2, 3)
 #: y0 が Date からこれより古ければ捨てる（年1回の開示 + 猶予）
 STALE_DAYS = 400
+#: 有価証券報告書の年次の値を、提出日の何日後から使うか（学習と予測で同じ作り。y0 が入れ替わる日）。
+#: 1 = 翌日（今の作り）。実験150（docs/MODEL_ADOPTION_RULES.md §124）は、本番の取り込み（EDINET DB の無料枠で
+#: 各社を約4か月ごとに取り直す）に合わせて 125日で試す（運用者の選択 2026-12-13「固定で約4か月遅らせる（推奨）」）
+AVAIL_LAG_DAYS = 1
 
 #: 依頼の中核（売上・営業利益・純利益・EPS）
 CORE = ["revenue", "operating_income", "net_income", "adjusted_eps"]
@@ -163,12 +167,13 @@ def load_fin(path: str = FIN) -> pd.DataFrame:
     return pd.read_parquet(path)
 
 
-def annual_panel(fin: pd.DataFrame) -> pd.DataFrame:
+def annual_panel(fin: pd.DataFrame, lag_days: Optional[int] = None) -> pd.DataFrame:
     """
     1行 = (Code, 年度) の年次パネル。y0 の値・派生比率と、y1〜y3 の同じ列。
 
     同じ年度に複数の書類（訂正報告書など）があれば **最初の提出** を使う
     （訂正後の値で過去を上書きしない。時点整合の保守側）。
+    lag_days は提出日の何日後から使うか（None なら AVAIL_LAG_DAYS）。
     """
     f = fin.copy()
     n = len(f)
@@ -285,8 +290,11 @@ def annual_panel(fin: pd.DataFrame) -> pd.DataFrame:
             bad |= out[f"{g}_y{k}"].notna() & (out[f"{g}_y{k}"] != out[g])
         out.loc[bad, [f"{c}_y{k}" for c in vals]] = np.nan
         out = out.drop(columns=[f"{g}_y{k}" for g in GUARDS])
-    # 提出日の翌日から知りえたとする
-    out["avail_date"] = out["submit_date"].dt.normalize() + pd.Timedelta(days=1)
+    # 提出日の翌日（lag_days。既定 AVAIL_LAG_DAYS = 1）から知りえたとする
+    delay = AVAIL_LAG_DAYS if lag_days is None else int(lag_days)
+    if delay < 1:
+        raise ValueError(f"提出日より前・当日から使うことになる（lag_days={delay}）")
+    out["avail_date"] = out["submit_date"].dt.normalize() + pd.Timedelta(days=delay)
     return out
 
 

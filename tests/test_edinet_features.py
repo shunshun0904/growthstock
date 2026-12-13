@@ -111,6 +111,23 @@ class TestPanel(unittest.TestCase):
         p = EF.annual_panel(fin)
         self.assertEqual(p["avail_date"].iloc[0], pd.Timestamp("2023-06-26"))
 
+    def test_avail_date_can_be_delayed(self):
+        # 実験150: 本番の取り込みの遅れに合わせて、提出日の125日後から使う（既定は翌日のまま）
+        self.assertEqual(EF.AVAIL_LAG_DAYS, 1)
+        fin = pd.DataFrame(fin_rows("10000", [2022, 2023], [100, 120],
+                                    submit=["2022-06-24 15:00", "2023-06-25 15:16"]))
+        p = EF.annual_panel(fin, lag_days=125).set_index("fiscal_year")
+        self.assertEqual(p.loc[2023, "avail_date"], pd.Timestamp("2023-06-25") + pd.Timedelta(days=125))
+        with self.assertRaises(ValueError):
+            EF.annual_panel(fin, lag_days=0)
+        # 遅らせた日の前日までは前の年度が y0（新しい年度はまだ知らない）
+        frame = pd.DataFrame({"Code": ["10000"] * 3,
+                              "Date": pd.to_datetime(["2023-06-26", "2023-10-27", "2023-10-28"])})
+        out = EF.attach(frame, EF.feature_frame(EF.annual_panel(fin, lag_days=125)))
+        self.assertEqual(out["ed_fiscal_year"].tolist(), [2022.0, 2022.0, 2023.0])
+        out1 = EF.attach(frame, EF.feature_frame(EF.annual_panel(fin)))
+        self.assertEqual(out1["ed_fiscal_year"].tolist(), [2023.0, 2023.0, 2023.0])
+
     def test_missing_submit_date_still_serves_as_lag(self):
         fin = pd.DataFrame(fin_rows("10000", [2022, 2023], [100, 120],
                                     submit=[None, "2023-06-25 12:00"]))
