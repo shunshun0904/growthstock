@@ -323,6 +323,25 @@ GENERAL_MARKET_START = _sweep_override("GENERAL_MARKET_START", True, _flag)
 #: 時期の情報を残して銘柄との対応だけを壊すので、L − P でその分を差し引いて読む
 LISTING_CAP_YEARS = 5.0
 
+# --- 学習データの4つの直し（実験147 の候補。docs/MODEL_ADOPTION_RULES.md §120-2・§121） --- #
+# 運用者の選択（2026-12-12）「4点まとめて1回で（推奨）」。本番は既定のまま（どれも切ってある）。実験は SWEEP_<名前> で入れる。
+#: ① 大量保有報告の件数（lvs_n_*）を、元データの始まり（大量保有の最初の提出日）より前の行と、窓がそれより前に
+#:    かかる行で欠測にする。今は 0 で入る（J-Quants の大量保有は 2021-07-01 から。それより前は空の応答）
+LVS_COUNT_COVERAGE = _sweep_override("LVS_COUNT_COVERAGE", False, _flag)
+#: ② 直前 BREAKOUT_COOLDOWN 営業日の高値の更新が全部判定できる日だけを「新規のブレイク」にする。今は判定できない日
+#:    （78週の履歴がそろう前）を「更新なし」と数えるので、データの始まりの直後に、更新を続けていた銘柄が新規として入る
+COOLDOWN_NEEDS_HISTORY = _sweep_override("COOLDOWN_NEEDS_HISTORY", False, _flag)
+#: ③ 銘柄一覧に「TOPIX Small 1」が出てくる前の月末の記録では、「TOPIX Small 2」を欠測にする（Small 1 と 2 の
+#:    区別が無い期間。今は小型株がすべて Small 2 で入る）
+SCALECAT_SMALL_SPLIT = _sweep_override("SCALECAT_SMALL_SPLIT", False, _flag)
+#: ⑤ 株価がこの暦日数より長く途切れて再開する銘柄は、再開した日から別の銘柄として数える（証券コードの再利用・
+#:    長い売買停止）。78週の高値・履歴の長さ・上場日・ラベルの先の値は区間の中だけで作り、銘柄一覧の結合も区間より
+#:    前の記録を使わない。0 なら分けない（今の本番）。運用者の選択は 120
+SPLIT_CODE_GAP_DAYS = _sweep_override("SPLIT_CODE_GAP_DAYS", 0, int)
+#: ③ で見る規模区分の名前
+SCALECAT_SMALL1 = "TOPIX Small 1"
+SCALECAT_SMALL2 = "TOPIX Small 2"
+
 # --- 決算の完全性で母集団を絞る --- #
 # 決算の「変化」で判断させるなら、変化が作れないレコードを混ぜても
 # 欠測を学習させるだけになる。作れない行は最初から外す。
@@ -700,6 +719,71 @@ def write_general_market_start(gm: pd.DataFrame, path: str, enabled: bool) -> No
           f"（うち移った {int(t['start'].notna().sum()):,}）/ enabled={bool(enabled)} -> {path}")
 
 
+def code_segments(bars: pd.DataFrame, gap_days: int) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    ⑤ 株価が gap_days 暦日より長く途切れて再開する銘柄を、途切れたところで別の銘柄に分ける（SPLIT_CODE_GAP_DAYS）。
+
+    古い区間の Code を「元の番号#s<区間の番号>」（0 から）に書き換えた日足と、区間の表を返す。最後の区間は元の番号の
+    まま（いまの銘柄一覧・決算・予測とつながる）。途切れは、同じ番号の日足の行と行の間の暦日数で測る。
+    gap_days が 0 以下なら分けない（日足はそのまま、表は1銘柄1区間）。
+
+    区間の表（1区間1行）: seg_code（日足の中の名前）・Code（元の番号）・seg_start（区間の最初の日足の日）・
+    split（その番号が2つ以上の区間に分かれた）
+    """
+    b = bars.copy()
+    code = b["Code"].astype(str)
+    date = pd.to_datetime(b["Date"])
+    seg_code = code
+    if gap_days and gap_days > 0:
+        x = pd.DataFrame({"Code": code.to_numpy(), "Date": date.to_numpy()}, index=b.index)
+        x = x.sort_values(["Code", "Date"], kind="mergesort")
+        gap = x.groupby("Code", sort=False)["Date"].diff().dt.days
+        seg = (gap > gap_days).astype(int).groupby(x["Code"], sort=False).cumsum()
+        last = seg.groupby(x["Code"], sort=False).transform("max")
+        renamed = x["Code"] + "#s" + seg.astype(str)
+        seg_code = renamed.where(seg < last, x["Code"]).reindex(b.index)
+    b["Code"] = seg_code.to_numpy()
+    t = pd.DataFrame({"seg_code": seg_code.to_numpy(), "Code": code.to_numpy(), "Date": date.to_numpy()})
+    tab = (t.groupby("seg_code", sort=True)
+           .agg(Code=("Code", "first"), seg_start=("Date", "min")).reset_index())
+    tab["split"] = tab.groupby("Code")["seg_code"].transform("size").to_numpy() > 1
+    return b, tab
+
+
+def restore_codes(frame: pd.DataFrame, seg_table: pd.DataFrame) -> pd.DataFrame:
+    """
+    ⑤ の区間の名前を元の番号に戻す。区間の名前・区間の始まり・分けたかを _seg_code・_seg_start・_seg_split に残す
+    （銘柄一覧の結合・上場からの年数・テクニカル指標が区間で数えるのに使う。データセットには書かない）。
+    """
+    m = seg_table.set_index("seg_code")
+    out = frame.copy()
+    sc = out["Code"].astype(str)
+    out["_seg_code"] = sc.to_numpy()
+    out["_seg_start"] = pd.to_datetime(sc.map(m["seg_start"])).to_numpy()
+    out["_seg_split"] = sc.map(m["split"]).fillna(False).astype(bool).to_numpy()
+    out["Code"] = sc.map(m["Code"]).fillna(sc).to_numpy()
+    return out
+
+
+def small1_start(mh: pd.DataFrame) -> Optional[pd.Timestamp]:
+    """③ 銘柄一覧（月末）に「TOPIX Small 1」が最初に出てくる日。無ければ None。"""
+    if "ScaleCat" not in mh.columns:
+        return None
+    d = pd.to_datetime(mh.loc[mh["ScaleCat"].astype(str) == SCALECAT_SMALL1, "Date"])
+    return None if d.empty else pd.Timestamp(d.min())
+
+
+def blank_unsplit_small(scalecat: pd.Series, record_date: pd.Series, start: Optional[pd.Timestamp]) -> pd.Series:
+    """
+    ③ 使った銘柄一覧の記録が「TOPIX Small 1」の始まりより前なら、「TOPIX Small 2」を欠測にする（Small 1 と 2 の区別が
+    無い期間の Small 2 は、のちの Small 1 の銘柄を含む）。ほかの区分と、始まり以降の記録の行はそのまま。
+    """
+    if start is None:
+        return scalecat
+    amb = (pd.to_datetime(record_date) < start).to_numpy() & (scalecat.astype(str) == SCALECAT_SMALL2).to_numpy()
+    return scalecat.mask(amb)
+
+
 def listing_years(codes: pd.Series, dates: pd.Series, gm: pd.DataFrame,
                   cap: float = LISTING_CAP_YEARS) -> np.ndarray:
     """
@@ -937,7 +1021,7 @@ def breakout_flags(df: pd.DataFrame, cfg: LabelConfig = DEFAULT_LABEL) -> pd.Dat
 
 
 def mark_new_highs(df: pd.DataFrame, cooldown: int | None = None,
-                   on_high: bool | None = None) -> pd.DataFrame:
+                   on_high: bool | None = None, needs_history: bool | None = None) -> pd.DataFrame:
     """
     52週高値を更新した日に印を付ける。
 
@@ -951,15 +1035,28 @@ def mark_new_highs(df: pd.DataFrame, cooldown: int | None = None,
     高値更新が10日続くと、ほぼ同じ特徴量・重なるラベルのサンプルが10件でき、
     件数が水増しされるうえサンプル間が独立でなくなるため。
     直前 cooldown 営業日に更新が無い日だけを「新規のブレイク」とみなす。
+
+    needs_history（省くと COOLDOWN_NEEDS_HISTORY。実験147 の ②）が True なら、直前 cooldown 営業日の更新の有無が
+    全部判定できる（high52w_prior がある）日だけを新規のブレイクにする。False（今の本番）は、判定できない日を
+    「更新なし」と数える。
     """
     if cooldown is None:
         cooldown = BREAKOUT_COOLDOWN
     if on_high is None:
         on_high = BREAKOUT_ON_HIGH
+    if needs_history is None:
+        needs_history = COOLDOWN_NEEDS_HISTORY
     px = df["high"] if on_high else df["close"]
     is_new_high = (px > df["high52w_prior"]) & df["high52w_prior"].notna()
     df["is_new_high"] = is_new_high
 
+    if needs_history:
+        # 判定できない日は欠測。窓の中に1日でも欠測があれば（行が cooldown に満たない最初の日々も）分からない
+        known = is_new_high.astype(float).where(df["high52w_prior"].notna())
+        recent = known.groupby(df["Code"], sort=False).transform(
+            lambda s: s.shift(1).rolling(cooldown, min_periods=cooldown).max())
+        df["is_fresh_break"] = is_new_high & (recent == 0)
+        return df
     g = df.groupby("Code", sort=False)
     # 直前 cooldown 営業日（当日を除く）に更新があったか
     recent = g["is_new_high"].transform(
@@ -3417,6 +3514,14 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
         if bad:
             print(f"[warn] {c} の欠測が多い年: " + " ".join(bad))
 
+    # --- ⑤ 長く途切れて再開する銘柄を、再開した日から別の銘柄として数える（実験147。本番は分けない） --- #
+    seg_table = None
+    if SPLIT_CODE_GAP_DAYS and SPLIT_CODE_GAP_DAYS > 0:
+        bars, seg_table = code_segments(bars, SPLIT_CODE_GAP_DAYS)
+        _split = seg_table[seg_table["split"]]
+        print(f"[seg] 株価が{SPLIT_CODE_GAP_DAYS}日より長く途切れて再開する番号: {_split['Code'].nunique():,}"
+              f"（区間 {len(_split):,}）。古い区間は別の銘柄として数える")
+
     # --- 一般市場で数え始める日（TOKYO PRO MARKET からの移行）と上場日 --- #
     segments = load_market_segments(data_dir)
     if segments is None:
@@ -3526,18 +3631,33 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     if funnel is not None:
         funnel.add("liquidity", samples, active=MIN_TRADING_VALUE is not None)
 
+    _back = None
+    if seg_table is not None:
+        # ⑤ ここから先の決算・指標・銘柄一覧などは元の番号で結合する。区間の名前は _seg_code に残す
+        samples = restore_codes(samples, seg_table)
+        _back = seg_table.set_index("seg_code")["Code"]
+        print(f"[seg] 分けた番号の行: {int(samples['_seg_split'].sum()):,}"
+              f"（古い区間 {int((samples['_seg_code'] != samples['Code']).sum()):,}）")
+
+    def adj_panel(cols: List[str]) -> pd.DataFrame:
+        """日足の調整倍率（決算の株数・BPS と財務の入力に使う）。決算と同じ元の番号で引く（⑤ で分けても）。"""
+        p = df[cols]
+        if _back is not None:
+            p = p.assign(Code=p["Code"].astype(str).map(_back).fillna(p["Code"]).to_numpy())
+        return p
+
     # --- 財務をマージ（開示日ベースの point-in-time） --- #
     print("\n[merge] 財務情報を開示日ベースで結合")
     # data_dir を渡す（渡さないと既定の research/_data のバリュエーションを読み、
     # 別の場所のデータで作ったときに API の ROE が抜けていた。2026-09-25）
     # 株数・BPS の前年同期比を分割で跳ばせないために、株価パネルの調整倍率を渡す
-    q = quarterize_panel(fins, data_dir, adj=df[["Code", "Date", "close_raw", "close"]])
+    q = quarterize_panel(fins, data_dir, adj=adj_panel(["Code", "Date", "close_raw", "close"]))
     samples = attach_fins(samples, q)
     pit_info = None
     if PIT_FINS:
         # 決算の出し直しの間の行を、その日に分かっていた版で付け直す（2026-10-30 から既定。--no-pit-fins で前の作り）
         samples, pit_info = repair_reissued(samples, q, fins, data_dir,
-                                            adj=df[["Code", "Date", "close_raw", "close"]])
+                                            adj=adj_panel(["Code", "Date", "close_raw", "close"]))
         print(f"[merge] 決算の出し直し（その日の版で付け直す）: 出し直しの窓 {pit_info['windows']:,} / 当たる行 "
               f"{pit_info['rows']:,}件 / 値が変わった行 {pit_info['changed']:,}件")
     # 決算が古すぎる（1年以上前）場合は使わない
@@ -3663,6 +3783,8 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     # 時価総額・株価・per・ROE_q0 を使うので、バリュエーションの後に置く。
     # 引数の data_dir を渡す（既定の場所を決め打ちすると、別の場所のデータで
     # 作ったつもりの追加特徴量が、既定の場所から読まれていた）
+    # ① 大量保有報告の件数を元データの始まりから数えるか（実験147。本番は False のまま）
+    extra_features.LVS_COUNT_FROM_COVERAGE = bool(LVS_COUNT_COVERAGE)
     extra = extra_features.attach(samples, data_dir)
     if extra.shape[1]:
         dup = [c for c in extra.columns if c in samples.columns]
@@ -3713,9 +3835,28 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
               .sort_values("Date").drop_duplicates(["Date", "Code"], keep="last"))
         print(f"[merge] 業種・市場区分を時点別に結合 ({len(mh):,}行 / "
               f"{mh['Date'].nunique()}時点)")
+        fixes = SCALECAT_SMALL_SPLIT or seg_table is not None
+        if fixes:
+            # 使った記録の日（③⑤ で見る。データセットには書かない）
+            mh = mh.assign(_mh_date=mh["Date"])
         samples = pd.merge_asof(
             samples.sort_values("Date"), mh,
             on="Date", by="Code", direction="backward")
+        if SCALECAT_SMALL_SPLIT and "ScaleCat" in found:
+            # ③ Small 1 と 2 の区別が無い期間の記録の Small 2 は欠測
+            s1 = small1_start(mh)
+            before_n = int(samples["ScaleCat"].notna().sum())
+            samples["ScaleCat"] = blank_unsplit_small(samples["ScaleCat"], samples["_mh_date"], s1)
+            print(f"[merge] 規模区分: 「{SCALECAT_SMALL1}」が出てくる前（{s1.date() if s1 is not None else '無い'}）の"
+                  f"「{SCALECAT_SMALL2}」を欠測に {before_n - int(samples['ScaleCat'].notna().sum()):,}行")
+        if seg_table is not None:
+            # ⑤ 分けた番号は、区間の始まりより前の記録（別の区間の会社のもの）を使わない
+            old = (samples["_seg_split"].to_numpy()
+                   & (pd.to_datetime(samples["_mh_date"]) < pd.to_datetime(samples["_seg_start"])).to_numpy())
+            samples.loc[old, found] = np.nan
+            print(f"[merge] 区間より前の銘柄一覧の記録を外した行: {int(old.sum()):,}")
+        if fixes:
+            samples = samples.drop(columns=["_mh_date"])
         for c in found:
             # カテゴリは数値コードにする（LightGBM はそのまま分岐できる）
             samples[f"{c.lower()}_code"] = encode_category(samples[c], c)
@@ -3736,7 +3877,8 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
         funnel.add("common_stock", samples, active=bool(EXCLUDE_NON_COMMON))
 
     # --- 上場からの年数（実験47の候補。本番の列には入れていない） --- #
-    samples["listing_years"] = listing_years(samples["Code"], samples["Date"], gm)
+    # ⑤ で分けたときは区間で数える（gm は区間の名前ごと。区間の最初の行が上場日）
+    samples["listing_years"] = listing_years(samples.get("_seg_code", samples["Code"]), samples["Date"], gm)
     _ly = samples["listing_years"]
     print(f"[gm] 上場からの年数: 値あり {_ly.notna().mean()*100:.1f}% / "
           f"打ち止め（{LISTING_CAP_YEARS:g}年）{(_ly >= LISTING_CAP_YEARS).mean()*100:.1f}% / "
@@ -3744,7 +3886,14 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
 
     # --- 市場環境（地合い） --- #
     print("[merge] 市場環境の特徴量を結合")
-    env = market_environment(bars, topix)
+    if seg_table is not None:
+        # ⑤ 地合いは決まった ETF の日足だけから作るので、その ETF の行を元の番号に戻して渡す（分けても同じ ETF として数える）
+        _etf = set(MACRO_ETFS.values())
+        _etf_seg = set(seg_table.loc[seg_table["Code"].isin(_etf), "seg_code"])
+        _sub = bars[bars["Code"].isin(_etf_seg)]
+        env = market_environment(_sub.assign(Code=_sub["Code"].map(_back).to_numpy()), topix)
+    else:
+        env = market_environment(bars, topix)
     samples = pd.merge_asof(
         samples.sort_values("Date"), env, on="Date", direction="backward",
     )
@@ -3796,7 +3945,14 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     # --- テクニカル指標111列（実験105、2026-10-18 に運用者の決定で本番へ。docs/MODEL_ADOPTION_RULES.md §68） --- #
     # 行を絞り終えてから付ける（全銘柄の日足から、残った行だけを数える）。順位版は作らない（実験105 に無い）
     t0 = time.time()
-    samples = attach_technicals(samples, df)
+    if "_seg_code" in samples.columns:
+        # ⑤ 日足（df）は区間の名前のままなので、区間の名前で引いてから元の番号に戻す（行の並び・index は変わらない）
+        _orig = samples["Code"].copy()
+        samples["Code"] = samples["_seg_code"]
+        samples = attach_technicals(samples, df)
+        samples["Code"] = _orig
+    else:
+        samples = attach_technicals(samples, df)
     tx_miss = samples[TX.COLUMNS].isna()
     print(f"[tech] テクニカル指標 {len(TX.COLUMNS)}列 / {time.time() - t0:.0f}秒 / {len(samples):,}行 / "
           f"すべて欠測の行 {int(tx_miss.all(axis=1).sum()):,} / 欠測のいちばん多い列 {tx_miss.mean().max() * 100:.2f}%")
@@ -3805,7 +3961,7 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     import financial_inputs as FI
     print("[finance] E121 C: 13 financial inputs / quality columns")
     finance = FI.calculate(samples[["Code", "Date", "close_raw"]],
-                           df[["Code", "Date", "close", "close_raw"]],
+                           adj_panel(["Code", "Date", "close", "close_raw"]),
                            fins, topix, FI.yields(data_dir))
     for col in FI.COLUMNS:
         samples[col] = finance[col].to_numpy()

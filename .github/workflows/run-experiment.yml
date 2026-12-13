@@ -36,6 +36,12 @@ on:
         type: choice
         options: ['no', 'e146-work']
         default: 'no'
+      swap:
+        description: 'ランナーにスワップを足すか（学習データを実験の中でもう1つ作る回の用心。archive=convert のときは入力によらず足す）。yes = 実験147 の準備の回'
+        required: false
+        type: choice
+        options: ['no', 'yes']
+        default: 'no'
 
 defaults:
   run:
@@ -144,8 +150,10 @@ jobs:
       # 株価の表（約8GB）を最後まで持ち、途中の年ごとの集計でもう1つ複製するので、16GB のランナーでは足りない
       # （2026-12-12 の run 48951385341 が「hosted runner lost communication」で落ちた。手元でも同じ所で OOM）。
       # 本番の build_dataset は変えず、この回だけスワップを足す（docs/MODEL_ADOPTION_RULES.md §120-1）
+      # 実験147 の準備の回（swap=yes）は、Build dataset のあとで直した学習データをもう1つ作る（同じ大きさ）。毎日の作りと同じ大きさ
+      # なので足りるはずだが、手元（約14GB）では止まったので、用心に足す（docs/MODEL_ADOPTION_RULES.md §121）
       - name: Add swap
-        if: inputs.archive == 'convert'
+        if: inputs.archive == 'convert' || inputs.swap == 'yes'
         run: |
           free -m
           f=/mnt/experiment.swap
