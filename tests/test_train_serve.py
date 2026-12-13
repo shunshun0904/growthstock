@@ -123,6 +123,11 @@ class Compare(unittest.TestCase):
         # 10/16 夜の調整後終値の付け直しで、分割をならす倍率が変わった BPS・株数の前年同期比も直した日足の予測（10/19）から
         for c in ("bps_yoy", "bps_yoy_p1", "shares_yoy", "shares_yoy_p1"):
             self.assertEqual(F.REDEFINED.get(c), "2026-10-19")
+        # 同じ日の大量保有報告書の選び方を max_ratio にした（実験145。12/14 の予測から）。件数・日数の列は変わらない
+        for c in ("lvs_ratio", "lvs_ratio_chg"):
+            self.assertEqual(F.REDEFINED.get(c), "2026-12-14")
+        for c in ("lvs_days", "lvs_n_20", "lvs_n_60", "lvs_n_250"):
+            self.assertNotIn(c, F.REDEFINED)
 
     def test_early_run_day_is_not_compared(self):
         """

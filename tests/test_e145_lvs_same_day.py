@@ -3,7 +3,8 @@
 実験145（research/exp/e145_lvs_same_day.py）のテスト。重い計算は回さない。
 
 - 選び方を変えてデータセットを作ったあと、本番の既定（extra_features.LVS_SAME_DAY）が元に戻ること
-- 腕 A がいまの本番になるよう、既定が asis でなければ作らないこと
+- 腕 A がいまの本番になるよう、既定が asis でなければ作らないこと（本番は 2026-12-14 から max_ratio なので、
+  この台本はもう準備で止まる。§118）
 - 先に決めた判定（木3モデルのうち2つ以上で、窓の PR-AUC の C−A の z > −2）
 - 値の比較（欠測どうしは同じ）・差の集計・保存済みが無いときに計算しないこと
 
@@ -33,6 +34,7 @@ class Rule(unittest.TestCase):
     def test_build_with_rule_sets_and_restores(self):
         seen = []
         keep = E.B.build
+        before = EX.LVS_SAME_DAY
 
         def fake(data_dir, out_path):
             seen.append(EX.LVS_SAME_DAY)
@@ -45,10 +47,11 @@ class Rule(unittest.TestCase):
         finally:
             E.B.build = keep
         self.assertEqual(seen, ["max_ratio", "asis"])
-        self.assertEqual(EX.LVS_SAME_DAY, "asis")
+        self.assertEqual(EX.LVS_SAME_DAY, before)
 
     def test_build_with_rule_restores_on_error(self):
         keep = E.B.build
+        before = EX.LVS_SAME_DAY
 
         def boom(data_dir, out_path):
             raise RuntimeError("x")
@@ -56,10 +59,10 @@ class Rule(unittest.TestCase):
         E.B.build = boom
         try:
             with self.assertRaises(RuntimeError):
-                E.build_with_rule("max_ratio", "x.parquet")
+                E.build_with_rule("asis", "x.parquet")
         finally:
             E.B.build = keep
-        self.assertEqual(EX.LVS_SAME_DAY, "asis")
+        self.assertEqual(EX.LVS_SAME_DAY, before)
 
     def test_unknown_rule_is_rejected(self):
         with self.assertRaises(ValueError):

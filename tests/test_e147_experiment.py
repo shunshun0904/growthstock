@@ -189,6 +189,50 @@ class 直しを1つずつ入れる組(unittest.TestCase):
         self.assertTrue(E.bar_positions(k, split=True)["split"].all())
 
 
+class 二を外した組(unittest.TestCase):
+    """運用者の選択（2026-12-13）「①③⑤の組で確かめる（推奨）」。② を入れずに ①③⑤ をまとめる。"""
+
+    def tearDown(self):
+        E.use_variant("all")
+
+    def test_環境変数と置き場(self):
+        v = E.VARIANTS["lvs_scalecat_split"]
+        self.assertEqual(E.fix_env(v), {"SWEEP_LVS_COUNT_COVERAGE": "1", "SWEEP_SCALECAT_SMALL_SPLIT": "1",
+                                        "SWEEP_SPLIT_CODE_GAP_DAYS": "120"})
+        self.assertEqual(E.fix_overrides(v), {"LVS_COUNT_COVERAGE": True, "SCALECAT_SMALL_SPLIT": True,
+                                              "SPLIT_CODE_GAP_DAYS": 120})
+        self.assertNotIn("SWEEP_COOLDOWN_NEEDS_HISTORY", E.fix_env(v))
+        self.assertTrue(E.use_variant("lvs_scalecat_split").endswith(os.path.join("oof", "e147_lvs_scalecat_split")))
+        self.assertEqual(E.ACTIVE, frozenset({"lvs", "scalecat", "split"}))
+
+    def test_行の増減は分けた番号だけ説明がつく(self):
+        p = pd.DataFrame({"Date": pd.to_datetime(["2020-01-10", "2020-01-11", "2020-01-12", "2020-01-13"]),
+                          "Code": ["A", "S", "S", "B"], "pos": [370, 10, 380, 400], "split": [False, True, True, False]})
+        a0 = pd.DataFrame({"Date": pd.to_datetime(["2020-01-10", "2020-01-11"]), "Code": ["A", "S"]})
+        c = pd.DataFrame({"Date": pd.to_datetime(["2020-01-12", "2020-01-13"]), "Code": ["S", "B"]})
+        r = E.classify_rows(a0, c, p, high_window=368, cooldown=20, active=E.VARIANTS["lvs_scalecat_split"])
+        # 分けた番号の行は増えても減ってもよい。分けていない番号の行の増減は、② を入れないので説明がつかない
+        self.assertEqual((r["split_only_a0"], r["split_only_c"]), (1, 1))
+        self.assertEqual((r["cooldown_start"], r["cooldown_other"]), (0, 0))
+        self.assertEqual((r["unexplained_only_a0"], r["unexplained_only_c"]), (1, 1))
+
+    def test_列の違いは入れた直しの形だけ説明がつく(self):
+        d = pd.to_datetime(["2021-06-20", "2018-05-01", "2019-03-01", "2023-01-05"])
+        a0 = pd.DataFrame({"Date": d, "Code": ["A", "B", "S", "C"], "lvs_n_20": [0.0, 0.0, 1.0, 2.0],
+                           "scalecat_code": [5.0, 5.0, 5.0, 5.0], "other": [1.0, 2.0, 3.0, 4.0]})
+        c = a0.copy()
+        c.loc[0, "lvs_n_20"] = np.nan          # ① 窓が元データの始まりより前にかかる
+        c.loc[1, "scalecat_code"] = np.nan     # ③ Small 1 が出てくる前
+        c.loc[2, "other"] = 9.0                # ⑤ 分けた番号の行
+        c.loc[3, "other"] = 9.0                # どれにも当たらない
+        pos = pd.DataFrame({"Date": d, "Code": ["A", "B", "S", "C"], "pos": 0, "split": [False, False, True, False]})
+        t = E.classify_columns(a0, c, ["lvs_n_20", "scalecat_code", "other"], pos, set(), T("2021-07-01"),
+                               T("2018-09-28"), active=E.VARIANTS["lvs_scalecat_split"]).set_index("col")
+        self.assertEqual((t.loc["lvs_n_20", "lvs"], t.loc["lvs_n_20", "unexplained"]), (1, 0))
+        self.assertEqual((t.loc["scalecat_code", "scalecat"], t.loc["scalecat_code", "unexplained"]), (1, 0))
+        self.assertEqual((t.loc["other", "split"], t.loc["other", "unexplained"]), (1, 1))
+
+
 class 窓は今の日付で作る(unittest.TestCase):
     def test_どちらかが下限に満たない窓は使わない(self):
         d = pd.Series(pd.bdate_range("2018-04-03", "2024-12-30"))

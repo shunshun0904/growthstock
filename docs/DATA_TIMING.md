@@ -369,6 +369,10 @@ FOP の値まで違うのは 4 日）。年に 3〜20 日。学習用データ�
   変わる）。`asis` と `max_ratio` で値の違う控えの行は `lvs_ratio` 13行・`lvs_ratio_chg` 5行（461行のうち）
 - 影響は実験145 で測る（`docs/MODEL_ADOPTION_RULES.md` §118）。本番に入れるなら、その日から `lvs_ratio`・
   `lvs_ratio_chg` を `features.REDEFINED` に入れる（前の作りで控えた行とは比べない）
+- 本番に入れた（2026-12-13）: 実験145 は木3つとも窓の PR-AUC の C−A の z が −2 より上で、先に決めた線では「精度は
+  下がらない」だった（`docs/MODEL_ADOPTION_RULES.md` §118）。運用者の選択「max_ratio に変える（推奨）」「今日入れる
+  （推奨）」で、2026-12-14 の予測から `max_ratio`。`lvs_ratio`・`lvs_ratio_chg` は `features.REDEFINED` で 12/14 以降の
+  行だけ比べる
 
 以下は 2026-11-26 の記録（調べる前）。
 

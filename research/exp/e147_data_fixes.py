@@ -69,8 +69,10 @@ GAP_DAYS = 120
 FIXES = {"lvs": ("LVS_COUNT_COVERAGE", True), "cooldown": ("COOLDOWN_NEEDS_HISTORY", True),
          "scalecat": ("SCALECAT_SMALL_SPLIT", True), "split": ("SPLIT_CODE_GAP_DAYS", GAP_DAYS)}
 #: 回し方の組。all = 4点まとめて（運用者の選択 2026-12-12）。lvs・cooldown = ①・② を1つずつ（運用者の選択 2026-12-13
-#: 「①と②を別々に確かめる（推奨）」。③⑤は変わる行が少ないので、その結果を見てから）
-VARIANTS = {"all": ("lvs", "cooldown", "scalecat", "split"), "lvs": ("lvs",), "cooldown": ("cooldown",)}
+#: 「①と②を別々に確かめる（推奨）」。③⑤は変わる行が少ないので、その結果を見てから）。lvs_scalecat_split = ② を外した
+#: ①③⑤（運用者の選択 2026-12-13「①③⑤の組で確かめる（推奨）」。4点まとめたときの cat の下げは ② から来ていた。§121-3）
+VARIANTS = {"all": ("lvs", "cooldown", "scalecat", "split"), "lvs": ("lvs",), "cooldown": ("cooldown",),
+            "lvs_scalecat_split": ("lvs", "scalecat", "split")}
 
 
 def fix_env(active) -> dict:
@@ -579,7 +581,8 @@ def main(argv=None) -> int:
     ap.add_argument("--stage", choices=("prep", "train", "all"), required=True,
                     help="all は準備（済んでいれば飛ばす）のあと続けて学習")
     ap.add_argument("--variant", choices=tuple(VARIANTS), default="all",
-                    help="直しの組（all = 4点まとめて、lvs = ① だけ、cooldown = ② だけ）。置き場は組ごとに分ける")
+                    help="直しの組（all = 4点まとめて、lvs = ① だけ、cooldown = ② だけ、lvs_scalecat_split = ② を外した"
+                         " ①③⑤）。置き場は組ごとに分ける")
     ap.add_argument("--models", default=",".join(MODELS))
     ap.add_argument("--seeds", default=",".join(map(str, SEEDS)))
     ap.add_argument("--budget", type=float, default=BUDGET_MIN, help="新しい計算を始めてよい時間（分）")

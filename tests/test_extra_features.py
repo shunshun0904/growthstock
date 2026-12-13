@@ -513,10 +513,10 @@ class 同じ日の大量保有報告書の選び方(unittest.TestCase):
             "TotalShsRatio": [0.0510, 0.0500, 0.1200, 0.0800],
             "TotalShsRatioLast": [np.nan, 0.0400, 0.1000, 0.0700]})
 
-    def test_本番の既定はいまの作りのまま(self):
-        # 実験145 の結果を見て運用者が決めるまで変えない（運用者の選択「まず検証してから」）
-        self.assertEqual(EF.LVS_SAME_DAY, "asis")
-        self.assertIn("max_ratio", EF.LVS_SAME_DAY_RULES)
+    def test_本番の既定は保有割合のいちばん大きい報告書(self):
+        # 2026-12-14 の予測から（実験145。運用者の選択 2026-12-13「max_ratio に変える（推奨）」）。前の作りは実験のために残す
+        self.assertEqual(EF.LVS_SAME_DAY, "max_ratio")
+        self.assertIn("asis", EF.LVS_SAME_DAY_RULES)
 
     def test_保有割合のいちばん大きい報告書を行の順番によらず選ぶ(self):
         s = samples(["2024-03-09", "2024-03-10", "2024-03-15"])

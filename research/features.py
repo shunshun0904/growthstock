@@ -564,6 +564,11 @@ REDEFINED: Dict[str, str] = {
     "bps_yoy_p1": "2026-10-19",
     "shares_yoy": "2026-10-19",
     "shares_yoy_p1": "2026-10-19",
+    # 同じ銘柄に同じ提出日の大量保有報告書が2件以上あるとき、保有割合がいちばん大きい報告書を使うようにした（それまでは
+    # 安定でない並べ替えの偶然で決まり、生データの行の順番が変わると過去の行の値も変わった。extra_features.LVS_SAME_DAY。
+    # 実験145・docs/MODEL_ADOPTION_RULES.md §118、docs/DATA_TIMING.md）。2026-12-14 の予測から新しい作り
+    "lvs_ratio": "2026-12-14",
+    "lvs_ratio_chg": "2026-12-14",
 }
 
 
