@@ -28,6 +28,9 @@ ltr・ltr5 は1本ずつ。本番に入れるかは運用者が決める。
         あれば止める。ランキングの表・本番のパラメータもここで作って置く）
   学習: exp=e147_data_fixes.py args="--stage train"（時間の許す分だけ。そろえば判定を出す）
   窓と行数だけ: args="--stage train --dry"
+  ①・② を1つずつ（運用者の選択 2026-12-13「①と②を別々に確かめる（推奨）」。4点まとめては8本中0本が「良くなる」で、
+  cat・xgb_k15 は約2SE 下がった）: args="--stage all --variant lvs" と args="--stage all --variant cooldown"
+  （準備と学習を1回で。置き場は research/_data/oof/e147_lvs/・e147_cooldown/。判定の線は同じ）
 
 ログには件数・割合・日付・精度だけを出す（銘柄・値は出さない）。
 """
@@ -62,11 +65,30 @@ DATA_DIR = lab.DATA_DIR
 CACHE = os.path.join(DATA_DIR, "oof", TAG)
 BASE_DATASET = os.path.join(DATA_DIR, "dataset.parquet")
 GAP_DAYS = 120
-#: 直した学習データを作るときの環境変数（build_dataset の _sweep_override）と、メタに残るはずの差し替え
-FIX_ENV = {"SWEEP_LVS_COUNT_COVERAGE": "1", "SWEEP_COOLDOWN_NEEDS_HISTORY": "1",
-           "SWEEP_SCALECAT_SMALL_SPLIT": "1", "SWEEP_SPLIT_CODE_GAP_DAYS": str(GAP_DAYS)}
-FIX_OVERRIDES = {"LVS_COUNT_COVERAGE": True, "COOLDOWN_NEEDS_HISTORY": True,
-                 "SCALECAT_SMALL_SPLIT": True, "SPLIT_CODE_GAP_DAYS": GAP_DAYS}
+#: 直しの名前 → (build_dataset の切り替えの名前, メタに残るはずの値)。環境変数は SWEEP_<名前>
+FIXES = {"lvs": ("LVS_COUNT_COVERAGE", True), "cooldown": ("COOLDOWN_NEEDS_HISTORY", True),
+         "scalecat": ("SCALECAT_SMALL_SPLIT", True), "split": ("SPLIT_CODE_GAP_DAYS", GAP_DAYS)}
+#: 回し方の組。all = 4点まとめて（運用者の選択 2026-12-12）。lvs・cooldown = ①・② を1つずつ（運用者の選択 2026-12-13
+#: 「①と②を別々に確かめる（推奨）」。③⑤は変わる行が少ないので、その結果を見てから）
+VARIANTS = {"all": ("lvs", "cooldown", "scalecat", "split"), "lvs": ("lvs",), "cooldown": ("cooldown",)}
+
+
+def fix_env(active) -> dict:
+    """直した学習データを作るときの環境変数（build_dataset の _sweep_override）。"""
+    return {f"SWEEP_{FIXES[k][0]}": ("1" if FIXES[k][1] is True else str(FIXES[k][1])) for k in active}
+
+
+def fix_overrides(active) -> dict:
+    """直した学習データのメタ（sweepOverrides）に残るはずの差し替え。"""
+    return {FIXES[k][0]: FIXES[k][1] for k in active}
+
+
+#: 4点まとめての回（all）の環境変数と差し替え
+FIX_ENV = fix_env(VARIANTS["all"])
+FIX_OVERRIDES = fix_overrides(VARIANTS["all"])
+#: この回の組（main で決める）
+VARIANT = "all"
+ACTIVE = frozenset(VARIANTS["all"])
 ARMS = ("A0", "C")
 SRC = {"A0": "a0", "C": "c"}
 CLASSIFIERS = E146.CLASSIFIERS
@@ -101,10 +123,14 @@ def elapsed_min() -> float:
 # --------------------------------------------------------------------------- #
 # 準備: 直した学習データを作る
 # --------------------------------------------------------------------------- #
-def run_build_fixed(data_dir: str, out: str) -> dict:
-    """build_dataset.py を4つの直しを入れて回す。直しの行（[sweep]・[seg]・規模区分・区間）と末尾だけ出す（件数だけ）。"""
+def run_build_fixed(data_dir: str, out: str, active=None) -> dict:
+    """build_dataset.py を直し（active。省くとこの回の組）を入れて回す。直しの行と末尾だけ出す（件数だけ）。"""
+    active = ACTIVE if active is None else frozenset(active)
+    want = fix_overrides(active)
     env = dict(os.environ)
-    env.update(FIX_ENV)
+    for k in FIXES.values():
+        env.pop(f"SWEEP_{k[0]}", None)
+    env.update(fix_env(active))
     cmd = [sys.executable, os.path.join(RESEARCH, "build_dataset.py"), "--data-dir", data_dir, "--out", out]
     t0 = time.time()
     p = subprocess.run(cmd, capture_output=True, text=True, env=env)
@@ -117,8 +143,8 @@ def run_build_fixed(data_dir: str, out: str) -> dict:
     with open(os.path.splitext(out)[0] + "_meta.json", encoding="utf-8") as fh:
         meta = json.load(fh)
     got = meta.get("sweepOverrides") or {}
-    if got != FIX_OVERRIDES:
-        raise SystemExit(f"直しの差し替えが効いていない（メタ {got} / 期待 {FIX_OVERRIDES}）")
+    if got != want:
+        raise SystemExit(f"直しの差し替えが効いていない（メタ {got} / 期待 {want}）")
     log(f"直した学習データを作った（{(time.time() - t0) / 60:.1f}分）")
     return meta
 
@@ -126,28 +152,30 @@ def run_build_fixed(data_dir: str, out: str) -> dict:
 # --------------------------------------------------------------------------- #
 # 準備: 今の学習データとの突き合わせ（値は出さない）
 # --------------------------------------------------------------------------- #
-def bar_positions(bars_key: pd.DataFrame) -> pd.DataFrame:
-    """銘柄ごとの日足の行の番号（日付の順。0 から）と、⑤ で分かれる番号か。"""
+def bar_positions(bars_key: pd.DataFrame, split: bool = True) -> pd.DataFrame:
+    """銘柄ごとの日足の行の番号（日付の順。0 から）と、⑤ で分かれる番号か（split=False なら分けない回なので全部 False）。"""
     k = bars_key[["Date", "Code"]].copy()
     k["Code"] = k["Code"].astype(str)
     k["Date"] = pd.to_datetime(k["Date"])
     k = k.drop_duplicates().sort_values(["Code", "Date"], kind="mergesort")
     k["pos"] = k.groupby("Code").cumcount()
-    _, tab = B.code_segments(k[["Date", "Code"]], GAP_DAYS)
-    split = set(tab.loc[tab["split"], "Code"])
-    k["split"] = k["Code"].isin(split)
+    k["split"] = False
+    if split:
+        _, tab = B.code_segments(k[["Date", "Code"]], GAP_DAYS)
+        k["split"] = k["Code"].isin(set(tab.loc[tab["split"], "Code"]))
     return k.reset_index(drop=True)
 
 
 def classify_rows(a0: pd.DataFrame, c: pd.DataFrame, pos: pd.DataFrame,
-                  high_window: int = B.HIGH_WINDOW, cooldown: int = B.BREAKOUT_COOLDOWN) -> dict:
+                  high_window: int = B.HIGH_WINDOW, cooldown: int = B.BREAKOUT_COOLDOWN, active=None) -> dict:
     """
-    行の増減を分ける。
+    行の増減を分ける（active はこの回の直し。省くと4つとも）。
       ⑤ 分けた番号の行（増えても減ってもよい）
-      ② 今の学習データだけにある行（直しは行を外すだけ）。日足の行の番号が「78週の判定ができる最初の日」から cooldown 日以内なら
-         「履歴の始まりの直後」、それ以外は「途中で判定できない日を挟む」
+      ② 今の学習データだけにある行（② は行を外すだけ）。日足の行の番号が「78週の判定ができる最初の日」から cooldown 日以内なら
+         「履歴の始まりの直後」、それ以外は「途中で判定できない日を挟む」。② を入れない回では説明がつかない
       説明がつかない: 分けていない番号で、直した学習データだけにある行
     """
+    active = frozenset(VARIANTS["all"]) if active is None else frozenset(active)
     key = ["Date", "Code"]
     m = a0[key].merge(c[key], on=key, how="outer", indicator=True)
     m = m.merge(pos[["Date", "Code", "pos", "split"]], on=key, how="left")
@@ -156,11 +184,15 @@ def classify_rows(a0: pd.DataFrame, c: pd.DataFrame, pos: pd.DataFrame,
     only_c = m[m["_merge"] == "right_only"]
     k = only_a0.loc[~only_a0["split"], "pos"] - high_window
     start = int(((k >= 0) & (k < cooldown)).sum())
+    rest_a0 = int((~only_a0["split"]).sum())
+    if "cooldown" not in active:
+        start = 0
     out = {
         "a0_rows": int(len(a0)), "c_rows": int(len(c)), "common": int((m["_merge"] == "both").sum()),
         "only_a0": int(len(only_a0)), "only_c": int(len(only_c)),
         "split_only_a0": int(only_a0["split"].sum()), "split_only_c": int(only_c["split"].sum()),
-        "cooldown_start": start, "cooldown_other": int((~only_a0["split"]).sum()) - start,
+        "cooldown_start": start, "cooldown_other": (rest_a0 - start) if "cooldown" in active else 0,
+        "unexplained_only_a0": 0 if "cooldown" in active else rest_a0,
         "unexplained_only_c": int((~only_c["split"]).sum()),
         "only_a0_by_year": {str(y): int(n) for y, n in
                             only_a0.loc[~only_a0["split"], "Date"].dt.year.value_counts().sort_index().items()},
@@ -179,15 +211,17 @@ def _same(xa: pd.Series, xc: pd.Series) -> np.ndarray:
 
 
 def classify_columns(a0: pd.DataFrame, c: pd.DataFrame, cols: list, pos: pd.DataFrame, changed_dates: set,
-                     lvs_start: pd.Timestamp, small1: pd.Timestamp | None) -> pd.DataFrame:
+                     lvs_start: pd.Timestamp, small1: pd.Timestamp | None, active=None) -> pd.DataFrame:
     """
-    両方にある行で、列ごとに値の違う行を数えて分ける（1列1行の表。値は持たない）。
+    両方にある行で、列ごとに値の違う行を数えて分ける（1列1行の表。値は持たない）。active はこの回の直し（省くと4つとも）で、
+    入れていない直しの形の違いは説明がつかない側に数える。
       ⑤ 分けた番号の行
       ① lvs_n_*: 直した側が欠測・窓が元データの始まりより前にかかる日（今の側は 0 か、始まり以降の報告の数）
       ③ scalecat_code: 直した側が欠測・「TOPIX Small 1」が出てくる前の日（今の側の値は1種類であること）
       行の増減: 順位の列（RANK_COLS）で、行が増減した日
       説明がつかない: それ以外（label を含む）
     """
+    active = frozenset(VARIANTS["all"]) if active is None else frozenset(active)
     key = ["Date", "Code"]
     use = [x for x in dict.fromkeys(list(cols) + ["label"]) if x in a0.columns and x in c.columns]
     j = a0[key + use].merge(c[key + use], on=key, suffixes=("_a", "_c"))
@@ -204,14 +238,14 @@ def classify_columns(a0: pd.DataFrame, c: pd.DataFrame, cols: list, pos: pd.Data
         b = pd.to_numeric(xc, errors="coerce").to_numpy(dtype=float)
         cat = {"split": diff & split}
         rest = diff & ~split
-        if col in LVS_COLS:
+        if col in LVS_COLS and "lvs" in active:
             w = int(col.rsplit("_", 1)[1])
             short = (j["Date"] - pd.Timedelta(days=w) + pd.Timedelta(days=1) < lvs_start).to_numpy()
             # 始まりより後でも窓が始まりの前にかかれば欠測（今の側は窓の中の始まり以降の報告を数えていて 0 でないこともある）
             ok = rest & np.isnan(b) & short
             cat["lvs"] = ok
             rest = rest & ~ok
-        if col == "scalecat_code" and small1 is not None:
+        if col == "scalecat_code" and small1 is not None and "scalecat" in active:
             ok = rest & np.isnan(b) & ~np.isnan(a) & (j["Date"] < small1).to_numpy()
             if len(np.unique(a[ok])) <= 1:
                 cat["scalecat"] = ok
@@ -240,6 +274,8 @@ def print_compare(rows: dict, colt: pd.DataFrame, lvs0: pd.Timestamp, small1) ->
     print(f"    今だけ: ② 履歴の始まりの直後 {rows['cooldown_start']:,}・② 途中で判定できない日を挟む "
           f"{rows['cooldown_other']:,}・⑤ 分けた番号 {rows['split_only_a0']:,}（年別 "
           + " ".join(f"{y}:{n}" for y, n in rows["only_a0_by_year"].items()) + "）")
+    if rows.get("unexplained_only_a0"):
+        print(f"    今だけで説明がつかない（② を入れない回）: {rows['unexplained_only_a0']:,}")
     print(f"    直しただけ: ⑤ 分けた番号 {rows['split_only_c']:,}・説明がつかない {rows['unexplained_only_c']:,}")
     print(f"  列（両方にある行で値の違う行。元データの始まり {lvs0.date()}・Small 1 の始まり "
           f"{small1.date() if small1 is not None else '無い'}）: 違う列 {len(colt)}")
@@ -272,8 +308,9 @@ def rank_frames(dataset: str, data_dir: str, cols: list, tag: str) -> dict:
 def prepare(args) -> int:
     os.makedirs(CACHE, exist_ok=True)
     if os.path.exists(cpath("prep.json")) and not args.force:
-        log("準備はもう済んでいる（research/_data/oof/e147/prep.json）。やり直すなら --force")
+        log(f"準備はもう済んでいる（{os.path.relpath(cpath('prep.json'), RESEARCH)}）。やり直すなら --force")
         return 0
+    log(f"組: {VARIANT}（直し {', '.join(k for k in FIXES if k in ACTIVE)}）")
     if not os.path.exists(BASE_DATASET):
         raise SystemExit(f"今の学習データが無い: {BASE_DATASET}（Run Experiment の Build dataset の後で回す）")
     cols = E146.columns()
@@ -295,9 +332,9 @@ def prepare(args) -> int:
             raise SystemExit(f"{name}の学習データで (日付, 銘柄) が {n} 行重なる")
     log("突き合わせ（値は出さない）")
     bars = B.load_parts("bars", DATA_DIR)[["Date", "Code"]]
-    pos = bar_positions(bars)
+    pos = bar_positions(bars, split="split" in ACTIVE)
     del bars
-    rows = classify_rows(a0, c, pos)
+    rows = classify_rows(a0, c, pos, active=ACTIVE)
     lvs0 = lvs_start(DATA_DIR)
     mh_full = None
     try:
@@ -306,16 +343,17 @@ def prepare(args) -> int:
         pass
     small1 = B.small1_start(mh_full) if mh_full is not None else None
     del mh_full
-    colt = classify_columns(a0, c, cols, pos, set(rows["changed_dates"]), lvs0, small1)
+    colt = classify_columns(a0, c, cols, pos, set(rows["changed_dates"]), lvs0, small1, active=ACTIVE)
     print_compare(rows, colt, lvs0, small1)
-    unexplained = int(colt["unexplained"].sum()) + rows["unexplained_only_c"]
+    unexplained = int(colt["unexplained"].sum()) + rows["unexplained_only_c"] + rows["unexplained_only_a0"]
     if unexplained and not args.allow_unexplained:
         raise SystemExit(f"説明のつかない違いが {unexplained} か所ある。調べてから（確かめたうえで進めるなら --allow-unexplained）")
     frames = {s: rank_frames(cpath(f"dataset_{s}.parquet"), DATA_DIR, cols, s) for s in SRC.values()}
     with open(cpath("params.json"), "w", encoding="utf-8") as fh:
         json.dump(params, fh, ensure_ascii=False, indent=1, sort_keys=True)
     a_start = pd.Timestamp(a0["Date"].min())
-    prep = {"a_start": a_start.date().isoformat(), "cols": len(cols), "features_sig": F.signature(cols),
+    prep = {"variant": VARIANT, "fixes": sorted(ACTIVE), "a_start": a_start.date().isoformat(), "cols": len(cols),
+            "features_sig": F.signature(cols),
             "a0": {"rows": int(len(a0)), "from": str(a0["Date"].min().date()), "to": str(a0["Date"].max().date()),
                    "label": lab_a0},
             "c": {"rows": int(len(c)), "from": str(c["Date"].min().date()), "to": str(c["Date"].max().date()),
@@ -440,6 +478,8 @@ def train(args) -> int:
     cols = E146.columns()
     if F.signature(cols) != prep["features_sig"]:
         raise SystemExit("列の指紋が準備の回と違う")
+    if prep.get("variant", "all") != VARIANT:
+        raise SystemExit(f"準備の回の組（{prep.get('variant', 'all')}）がこの回の組（{VARIANT}）と違う")
     a_start = pd.Timestamp(prep["a_start"])
     models = [m for m in args.models.split(",") if m]
     bad = [m for m in models if m not in MODELS]
@@ -523,9 +563,23 @@ def train(args) -> int:
     return 0
 
 
+def use_variant(variant: str) -> str:
+    """この回の直しの組を決める（置き場も組ごとに分ける: all は e147、ほかは e147_<組>）。置き場を返す。"""
+    global VARIANT, ACTIVE, CACHE
+    if variant not in VARIANTS:
+        raise SystemExit(f"知らない組: {variant}（{', '.join(VARIANTS)}）")
+    VARIANT = variant
+    ACTIVE = frozenset(VARIANTS[variant])
+    CACHE = os.path.join(DATA_DIR, "oof", TAG if variant == "all" else f"{TAG}_{variant}")
+    return CACHE
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="実験147: 学習データの4つの直しをまとめて入れると良くなるか")
-    ap.add_argument("--stage", choices=("prep", "train"), required=True)
+    ap.add_argument("--stage", choices=("prep", "train", "all"), required=True,
+                    help="all は準備（済んでいれば飛ばす）のあと続けて学習")
+    ap.add_argument("--variant", choices=tuple(VARIANTS), default="all",
+                    help="直しの組（all = 4点まとめて、lvs = ① だけ、cooldown = ② だけ）。置き場は組ごとに分ける")
     ap.add_argument("--models", default=",".join(MODELS))
     ap.add_argument("--seeds", default=",".join(map(str, SEEDS)))
     ap.add_argument("--budget", type=float, default=BUDGET_MIN, help="新しい計算を始めてよい時間（分）")
@@ -534,7 +588,14 @@ def main(argv=None) -> int:
     ap.add_argument("--allow-unexplained", action="store_true",
                     help="説明のつかない違いがあっても準備を進める（違いを確かめたあとだけ）")
     args = ap.parse_args(argv)
-    return prepare(args) if args.stage == "prep" else train(args)
+    use_variant(args.variant)
+    if args.stage == "prep":
+        return prepare(args)
+    if args.stage == "all":
+        rc = prepare(args)
+        if rc:
+            return rc
+    return train(args)
 
 
 if __name__ == "__main__":

@@ -139,6 +139,56 @@ class 採点は両方にある行だけ(unittest.TestCase):
         self.assertEqual(y["score"].tolist(), [0.2])
 
 
+class 直しを1つずつ入れる組(unittest.TestCase):
+    """運用者の選択（2026-12-13）「①と②を別々に確かめる（推奨）」。組ごとに環境変数・置き場・説明のつく違いが変わる。"""
+
+    def tearDown(self):
+        E.use_variant("all")
+
+    def test_組ごとの環境変数(self):
+        self.assertEqual(E.fix_env(E.VARIANTS["lvs"]), {"SWEEP_LVS_COUNT_COVERAGE": "1"})
+        self.assertEqual(E.fix_env(E.VARIANTS["cooldown"]), {"SWEEP_COOLDOWN_NEEDS_HISTORY": "1"})
+        self.assertEqual(len(E.fix_env(E.VARIANTS["all"])), 4)
+        self.assertEqual(E.fix_overrides(E.VARIANTS["lvs"]), {"LVS_COUNT_COVERAGE": True})
+        self.assertEqual(E.FIX_OVERRIDES, E.fix_overrides(E.VARIANTS["all"]))
+
+    def test_置き場は組ごと(self):
+        self.assertTrue(E.use_variant("all").endswith(os.path.join("oof", "e147")))
+        self.assertTrue(E.use_variant("lvs").endswith(os.path.join("oof", "e147_lvs")))
+        self.assertEqual(E.ACTIVE, frozenset({"lvs"}))
+        self.assertTrue(E.use_variant("cooldown").endswith(os.path.join("oof", "e147_cooldown")))
+        with self.assertRaises(SystemExit):
+            E.use_variant("scalecat")
+
+    def test_クールダウンを入れない組では今だけの行は説明がつかない(self):
+        p = pd.DataFrame({"Date": pd.to_datetime(["2020-01-10"]), "Code": ["A"], "pos": [370], "split": [False]})
+        a0 = pd.DataFrame({"Date": pd.to_datetime(["2020-01-10"]), "Code": ["A"]})
+        r = E.classify_rows(a0, a0.iloc[:0], p, high_window=368, cooldown=20, active={"lvs"})
+        self.assertEqual((r["cooldown_start"], r["cooldown_other"], r["unexplained_only_a0"]), (0, 0, 1))
+        r2 = E.classify_rows(a0, a0.iloc[:0], p, high_window=368, cooldown=20, active={"cooldown"})
+        self.assertEqual((r2["cooldown_start"], r2["unexplained_only_a0"]), (1, 0))
+
+    def test_入れていない直しの形の違いは説明がつかない(self):
+        d = pd.to_datetime(["2021-06-20", "2018-05-01"])
+        a0 = pd.DataFrame({"Date": d, "Code": ["A", "B"], "lvs_n_20": [0.0, 0.0], "scalecat_code": [5.0, 5.0]})
+        c = a0.copy()
+        c.loc[0, "lvs_n_20"] = np.nan
+        c.loc[1, "scalecat_code"] = np.nan
+        pos = pd.DataFrame({"Date": d, "Code": ["A", "B"], "pos": 0, "split": False})
+        t = E.classify_columns(a0, c, ["lvs_n_20", "scalecat_code"], pos, set(), T("2021-07-01"), T("2018-09-28"),
+                               active={"cooldown"}).set_index("col")
+        self.assertEqual((t.loc["lvs_n_20", "unexplained"], t.loc["scalecat_code", "unexplained"]), (1, 1))
+        t2 = E.classify_columns(a0, c, ["lvs_n_20", "scalecat_code"], pos, set(), T("2021-07-01"), T("2018-09-28"),
+                                active={"lvs"}).set_index("col")
+        self.assertEqual((t2.loc["lvs_n_20", "lvs"], t2.loc["lvs_n_20", "unexplained"]), (1, 0))
+        self.assertEqual(t2.loc["scalecat_code", "unexplained"], 1)
+
+    def test_分けない組では分けた番号にしない(self):
+        k = pd.DataFrame({"Date": pd.to_datetime(["2015-01-01", "2015-12-01"]), "Code": ["A", "A"]})
+        self.assertFalse(E.bar_positions(k, split=False)["split"].any())
+        self.assertTrue(E.bar_positions(k, split=True)["split"].all())
+
+
 class 窓は今の日付で作る(unittest.TestCase):
     def test_どちらかが下限に満たない窓は使わない(self):
         d = pd.Series(pd.bdate_range("2018-04-03", "2024-12-30"))
