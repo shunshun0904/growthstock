@@ -233,6 +233,20 @@ class 二を外した組(unittest.TestCase):
         self.assertEqual((t.loc["other", "split"], t.loc["other", "unexplained"]), (1, 1))
 
 
+class 本番に入れた後は止める(unittest.TestCase):
+    def test_既定に直しが入っていれば準備しない(self):
+        # 2026-12-14 から ①③⑤ は本番の既定（§121-4）。A0 が直す前の作りにならないので止める
+        with self.assertRaises(SystemExit):
+            E.check_base_is_unfixed()
+        keep = {name: getattr(B, name) for name, _ in E.FIXES.values()}
+        try:
+            B.LVS_COUNT_COVERAGE, B.COOLDOWN_NEEDS_HISTORY, B.SCALECAT_SMALL_SPLIT, B.SPLIT_CODE_GAP_DAYS = False, False, False, 0
+            E.check_base_is_unfixed()            # 直す前の作りなら通る
+        finally:
+            for name, v in keep.items():
+                setattr(B, name, v)
+
+
 class 窓は今の日付で作る(unittest.TestCase):
     def test_どちらかが下限に満たない窓は使わない(self):
         d = pd.Series(pd.bdate_range("2018-04-03", "2024-12-30"))

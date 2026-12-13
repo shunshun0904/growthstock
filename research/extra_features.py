@@ -184,8 +184,9 @@ LVS_WINDOWS = (20, 60, 250)
 LVS_SAME_DAY = "max_ratio"
 LVS_SAME_DAY_RULES = ("asis", "max_ratio")
 #: 実験147 の ①（docs/MODEL_ADOPTION_RULES.md §121）。True なら、提出の件数（lvs_n_*）を、元データの始まり（大量保有の
-#: 最初の提出日）より前の行と、窓がそれより前にかかる行で欠測にする。本番は False（0 で入る）。
-#: build_dataset が LVS_COUNT_COVERAGE（SWEEP_LVS_COUNT_COVERAGE）をここに写す
+#: 最初の提出日）より前の行と、窓がそれより前にかかる行で欠測にする。ここでの既定は False（直接呼んだときの前の作り）。
+#: 学習データと予測は build_dataset が LVS_COUNT_COVERAGE（2026-12-14 から本番 True。SWEEP_LVS_COUNT_COVERAGE で戻せる）を
+#: attach の間だけここに写す
 LVS_COUNT_FROM_COVERAGE = False
 
 

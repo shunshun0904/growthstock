@@ -32,6 +32,10 @@ ltr・ltr5 は1本ずつ。本番に入れるかは運用者が決める。
   cat・xgb_k15 は約2SE 下がった）: args="--stage all --variant lvs" と args="--stage all --variant cooldown"
   （準備と学習を1回で。置き場は research/_data/oof/e147_lvs/・e147_cooldown/。判定の線は同じ）
 
+2026-12-13: ①③⑤ の組は8本とも 2SE を超えて下がらなかった（§121-4）ので、運用者の選択「①③⑤を今日入れる（推奨）」で
+①③⑤ を build_dataset の本番の既定にした（2026-12-14 の予測から）。この台本は「A0 = 直す前の作り」が前提なので、既定に
+直しが入った今は準備で止まる（check_base_is_unfixed。比べ直すなら A0 を直す前の作りで作る直しが要る）。
+
 ログには件数・割合・日付・精度だけを出す（銘柄・値は出さない）。
 """
 from __future__ import annotations
@@ -307,7 +311,16 @@ def rank_frames(dataset: str, data_dir: str, cols: list, tag: str) -> dict:
     return out
 
 
+def check_base_is_unfixed() -> None:
+    """A0（この回の Build dataset の学習データ）が直す前の作りか。本番の既定に直しが入っていれば止める（§121-4）。"""
+    on = [k for k, (name, val) in FIXES.items() if getattr(B, name) == val]
+    if on:
+        raise SystemExit(f"本番の既定にもう直しが入っている（{', '.join(on)}）。A0 が直す前の作りにならない"
+                         "（2026-12-14 から ①③⑤ は本番の既定。docs/MODEL_ADOPTION_RULES.md §121-4）")
+
+
 def prepare(args) -> int:
+    check_base_is_unfixed()
     os.makedirs(CACHE, exist_ok=True)
     if os.path.exists(cpath("prep.json")) and not args.force:
         log(f"準備はもう済んでいる（{os.path.relpath(cpath('prep.json'), RESEARCH)}）。やり直すなら --force")

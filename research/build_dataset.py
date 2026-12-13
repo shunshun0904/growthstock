@@ -323,21 +323,26 @@ GENERAL_MARKET_START = _sweep_override("GENERAL_MARKET_START", True, _flag)
 #: 時期の情報を残して銘柄との対応だけを壊すので、L − P でその分を差し引いて読む
 LISTING_CAP_YEARS = 5.0
 
-# --- 学習データの4つの直し（実験147 の候補。docs/MODEL_ADOPTION_RULES.md §120-2・§121） --- #
-# 運用者の選択（2026-12-12）「4点まとめて1回で（推奨）」。本番は既定のまま（どれも切ってある）。実験は SWEEP_<名前> で入れる。
+# --- 学習データの4つの直し（実験147。docs/MODEL_ADOPTION_RULES.md §120-2・§121） --- #
+# 運用者の選択（2026-12-12）「4点まとめて1回で（推奨）」で比べ、②がcatを下げていた（§121-3）。②を外した①③⑤は8本とも
+# 2SE を超えて下がらない（§121-4）ので、運用者の選択（2026-12-13）「①③⑤を今日入れる（推奨）」で、2026-12-14 の予測から
+# ①③⑤を本番の既定にした（学習データには 12/19 の週次から入る）。② は切ったまま。前の作りは SWEEP_<名前> で戻せる
+# （例 SWEEP_LVS_COUNT_COVERAGE=0・SWEEP_SCALECAT_SMALL_SPLIT=0・SWEEP_SPLIT_CODE_GAP_DAYS=0）。
 #: ① 大量保有報告の件数（lvs_n_*）を、元データの始まり（大量保有の最初の提出日）より前の行と、窓がそれより前に
-#:    かかる行で欠測にする。今は 0 で入る（J-Quants の大量保有は 2021-07-01 から。それより前は空の応答）
-LVS_COUNT_COVERAGE = _sweep_override("LVS_COUNT_COVERAGE", False, _flag)
+#:    かかる行で欠測にする（それまでは 0 で入っていた。J-Quants の大量保有は 2021-07-01 から。それより前は空の応答）。
+#:    今の日付の行は窓が始まりより後なので値は変わらない
+LVS_COUNT_COVERAGE = _sweep_override("LVS_COUNT_COVERAGE", True, _flag)
 #: ② 直前 BREAKOUT_COOLDOWN 営業日の高値の更新が全部判定できる日だけを「新規のブレイク」にする。今は判定できない日
-#:    （78週の履歴がそろう前）を「更新なし」と数えるので、データの始まりの直後に、更新を続けていた銘柄が新規として入る
+#:    （78週の履歴がそろう前）を「更新なし」と数えるので、データの始まりの直後に、更新を続けていた銘柄が新規として入る。
+#:    入れると cat が約 −2.7SE 下がった（§121-3）ので本番は切ったまま
 COOLDOWN_NEEDS_HISTORY = _sweep_override("COOLDOWN_NEEDS_HISTORY", False, _flag)
 #: ③ 銘柄一覧に「TOPIX Small 1」が出てくる前の月末の記録では、「TOPIX Small 2」を欠測にする（Small 1 と 2 の
-#:    区別が無い期間。今は小型株がすべて Small 2 で入る）
-SCALECAT_SMALL_SPLIT = _sweep_override("SCALECAT_SMALL_SPLIT", False, _flag)
+#:    区別が無い期間。それまでは小型株がすべて Small 2 で入っていた）。2018-09-28 より前の記録だけが変わる
+SCALECAT_SMALL_SPLIT = _sweep_override("SCALECAT_SMALL_SPLIT", True, _flag)
 #: ⑤ 株価がこの暦日数より長く途切れて再開する銘柄は、再開した日から別の銘柄として数える（証券コードの再利用・
 #:    長い売買停止）。78週の高値・履歴の長さ・上場日・ラベルの先の値は区間の中だけで作り、銘柄一覧の結合も区間より
-#:    前の記録を使わない。0 なら分けない（今の本番）。運用者の選択は 120
-SPLIT_CODE_GAP_DAYS = _sweep_override("SPLIT_CODE_GAP_DAYS", 0, int)
+#:    前の記録を使わない。0 なら分けない（2026-12-13 までの本番）。運用者の選択は 120（12/13 の data-raw で6番号）
+SPLIT_CODE_GAP_DAYS = _sweep_override("SPLIT_CODE_GAP_DAYS", 120, int)
 #: ③ で見る規模区分の名前
 SCALECAT_SMALL1 = "TOPIX Small 1"
 SCALECAT_SMALL2 = "TOPIX Small 2"
@@ -3783,9 +3788,14 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     # 時価総額・株価・per・ROE_q0 を使うので、バリュエーションの後に置く。
     # 引数の data_dir を渡す（既定の場所を決め打ちすると、別の場所のデータで
     # 作ったつもりの追加特徴量が、既定の場所から読まれていた）
-    # ① 大量保有報告の件数を元データの始まりから数えるか（実験147。本番は False のまま）
+    # ① 大量保有報告の件数を元データの始まりから数えるか（実験147。2026-12-14 から本番も True）。モジュールの変数は
+    # 作り終えたら元に戻す（同じプロセスで後から呼ぶ extra_features に、この回の設定を残さない）
+    _keep_cov = extra_features.LVS_COUNT_FROM_COVERAGE
     extra_features.LVS_COUNT_FROM_COVERAGE = bool(LVS_COUNT_COVERAGE)
-    extra = extra_features.attach(samples, data_dir)
+    try:
+        extra = extra_features.attach(samples, data_dir)
+    finally:
+        extra_features.LVS_COUNT_FROM_COVERAGE = _keep_cov
     if extra.shape[1]:
         dup = [c for c in extra.columns if c in samples.columns]
         if dup:

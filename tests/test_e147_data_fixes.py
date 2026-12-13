@@ -1,7 +1,7 @@
 """
 学習データの4つの直し（実験147 の候補。docs/MODEL_ADOPTION_RULES.md §120-2・§121）のテスト。
 
-運用者の選択（2026-12-12）「4点まとめて1回で（推奨）」。本番は既定のまま（どれも切ってある）。
+運用者の選択（2026-12-12）「4点まとめて1回で（推奨）」。2026-12-13 の運用者の選択「①③⑤を今日入れる（推奨）」で、①③⑤は本番の既定（2026-12-14 の予測から）。② は切ったまま。
   ① 大量保有報告の件数を、元データの始まりより前と、窓がそれより前にかかる行で欠測にする（LVS_COUNT_COVERAGE）
   ② 直前20営業日の高値の更新が全部判定できる日だけを新規のブレイクにする（COOLDOWN_NEEDS_HISTORY）
   ③ 「TOPIX Small 1」が出てくる前の記録の「TOPIX Small 2」を欠測にする（SCALECAT_SMALL_SPLIT）
@@ -42,14 +42,36 @@ def bars_for(closes, code="13010", start="2020-01-01"):
     })
 
 
-class 本番の既定は変えない(unittest.TestCase):
-    def test_どれも切ってある(self):
-        # 実験147 の結果を見て運用者が決めるまで、本番の学習データは今の作りのまま
-        self.assertFalse(B.LVS_COUNT_COVERAGE)
+class 本番の既定(unittest.TestCase):
+    def test_一三五は入れて二は切ったまま(self):
+        # 実験147 §121-4。運用者の選択（2026-12-13）「①③⑤を今日入れる（推奨）」。② は cat を下げた（§121-3）
+        self.assertTrue(B.LVS_COUNT_COVERAGE)
         self.assertFalse(B.COOLDOWN_NEEDS_HISTORY)
-        self.assertFalse(B.SCALECAT_SMALL_SPLIT)
-        self.assertEqual(B.SPLIT_CODE_GAP_DAYS, 0)
+        self.assertTrue(B.SCALECAT_SMALL_SPLIT)
+        self.assertEqual(B.SPLIT_CODE_GAP_DAYS, 120)
+        # extra_features の既定は直接呼んだときの前の作り。学習データと予測は build_dataset が attach の間だけ写す
         self.assertFalse(EF.LVS_COUNT_FROM_COVERAGE)
+
+    def test_前の作りに環境変数で戻せる(self):
+        import unittest.mock as um
+        with um.patch.dict(os.environ, {"SWEEP_LVS_COUNT_COVERAGE": "0", "SWEEP_SPLIT_CODE_GAP_DAYS": "0"}):
+            keep = dict(B.SWEEP_OVERRIDES)
+            try:
+                self.assertFalse(B._sweep_override("LVS_COUNT_COVERAGE", True, B._flag))
+                self.assertEqual(B._sweep_override("SPLIT_CODE_GAP_DAYS", 120, int), 0)
+            finally:
+                B.SWEEP_OVERRIDES.clear()
+                B.SWEEP_OVERRIDES.update(keep)
+
+    def test_作り終えたら_extra_features_の設定を戻す(self):
+        # build() は attach の間だけ LVS_COUNT_FROM_COVERAGE を写し、終わったら戻す（同じプロセスの後の呼び出しに残さない）
+        import inspect
+        src = inspect.getsource(B.build)
+        i = src.index("extra_features.LVS_COUNT_FROM_COVERAGE = bool(LVS_COUNT_COVERAGE)")
+        j = src.index("extra = extra_features.attach(samples, data_dir)")
+        k = src.index("extra_features.LVS_COUNT_FROM_COVERAGE = _keep_cov")
+        self.assertTrue(i < j < k)
+        self.assertIn("finally:", src[j:k])
 
 
 class 新規のブレイクは直前の判定がそろってから(unittest.TestCase):
