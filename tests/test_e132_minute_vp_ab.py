@@ -45,7 +45,8 @@ class TestColumns(unittest.TestCase):
     def test_sets(self):
         base = F.columns(E.BASE_PRESET)
         self.assertEqual(len(base), 373)
-        self.assertEqual(E.BASE_PRESET, F.DEFAULT_PRESET)              # 回す時点の既定（変わったら見直す）
+        # 回した時点の既定（373列）。2026-12-19 の週次から本番の既定は有報47列を含む420列（§124）。この実験は373列のまま
+        self.assertEqual(E.BASE_PRESET, F.FINANCIAL_PRESET)
         self.assertEqual(list(E.BUILT_COLS), MF.COLUMNS)
         self.assertEqual(E.DROPPED_COLS, ("vp_minute_vwap_gap_1d", "vp_minute_vwap_gap_5d", "vp_minute_vwap_gap_20d"))
         self.assertEqual(list(E.NEW_COLS), [c for c in MF.COLUMNS if "_vwap_gap_" not in c])   # 並びは minute_features のまま

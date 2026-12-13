@@ -32,7 +32,7 @@ import tuning_multi as TM  # noqa: E402
 class TestClassification(unittest.TestCase):
     def test_every_production_column_is_classified(self):
         cols = F.columns(F.DEFAULT_PRESET)
-        self.assertEqual(len(cols), 373)
+        self.assertEqual(len(cols), 420)                 # 2026-12-19 の週次から（それまでは373列）
         self.assertEqual(LP.unclassified(cols), [])
 
     def test_technical_columns_are_classified(self):
@@ -49,7 +49,8 @@ class TestClassification(unittest.TestCase):
 
     def test_kinds_are_exclusive(self):
         sets = [set(LP.SIGNED_HEAVY), set(LP.SIGNED), set(LP.POSITIVE_HEAVY), set(LP.POSITIVE),
-                set(LP.COUNT_DAYS), set(LP.SMALL_INT), set(LP.FLAGS), set(LP.RANK), set(LP.CATEGORICAL)]
+                set(LP.COUNT_DAYS), set(LP.SMALL_INT), set(LP.FLAGS), set(LP.RANK), set(LP.CATEGORICAL),
+                set(LP.SYM)]
         for i in range(len(sets)):
             for j in range(i + 1, len(sets)):
                 self.assertEqual(sets[i] & sets[j], set(), (i, j))
@@ -57,6 +58,22 @@ class TestClassification(unittest.TestCase):
     def test_sym_columns_are_recognised_by_name(self):
         self.assertEqual(LP.kind_of("eps_growth_sym_q0"), "sym")
         self.assertEqual(LP.kind_of("cfo_yoy_sym_p1"), "sym")
+
+    def test_edinet_columns_have_their_kinds(self):
+        # 有報の core+mcap 47列（2026-12-19 の週次から本番。§124）: 対称変化率28・符号つき4・旗8・裾の重い7
+        import edinet_features as EF
+        cols = EF.columns("core") + EF.columns("mcap")
+        self.assertEqual(len(cols), 47)
+        self.assertEqual(LP.unclassified(cols), [])
+        kinds = [LP.kind_of(c) for c in cols]
+        self.assertEqual({k: kinds.count(k) for k in set(kinds)},
+                         {"sym": 28, "signed": 4, "flag": 8, "signed_heavy": 5, "pos_heavy": 2})
+        self.assertEqual(LP.kind_of("ed_revenue_yoy1"), "sym")
+        self.assertEqual(LP.kind_of("ed_net_income_dip3"), "sym")
+        self.assertEqual(LP.kind_of("ed_adjusted_eps_accel"), "signed")
+        self.assertEqual(LP.kind_of("ed_operating_income_high4"), "flag")
+        self.assertEqual(LP.kind_of("ed_ev_ebitda"), "signed_heavy")
+        self.assertEqual(LP.kind_of("ed_div_yield"), "pos_heavy")
 
     def test_fill_rules(self):
         self.assertEqual(LP.fill_of("alert_slratio", "pos_heavy"), 0.0)

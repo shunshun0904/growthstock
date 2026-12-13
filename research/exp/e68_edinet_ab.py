@@ -107,6 +107,9 @@ PERM_SEED = 20261009
 MIN_WINDOW_ROWS = 100
 SET_NAMES = ("all", "core", "core+mcap", "unique")
 TAG = "e68"              # 表（frame / stamp）の頭。--tag で変える
+#: 土台の列（有報の無い373列）。2026-12-19 の週次から本番の既定は有報の core+mcap 47列を含む420列（§124）なので、
+#: 既定ではなく名前で固定する（既定のままだと土台と ed が重なって止まる）
+BASE_PRESET = "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial"
 RUN = "e68_covered_all"  # 探索・out-of-fold・要約の頭（tag_rows_set）。main で決める
 #: 計算の時間の上限（時刻）。None なら無制限。tune / oof は新しい計算の前にこれを見る
 DEADLINE: float | None = None
@@ -517,7 +520,7 @@ def main(argv=None) -> int:
     if bad:
         raise SystemExit(f"知らないモデル: {bad}")
     shifts = [int(x) for x in args.shifts.split(",") if x.strip()]
-    base = F.columns(F.DEFAULT_PRESET)
+    base = F.columns(BASE_PRESET)
     ed = column_set(args.set)
     dup = sorted(set(base) & set(ed))
     if dup:
@@ -526,7 +529,7 @@ def main(argv=None) -> int:
 
     print("=" * 78)
     print("実験68 EDINET の年次特徴量を本番の239列に足す前後（5分割 CV の探索 + OOF + 32窓・対照 P）")
-    print(f"  列: {F.DEFAULT_PRESET} {len(base)}列 指紋 {F.signature(base)} / + ed {args.set} {len(ed)}列 "
+    print(f"  列: {BASE_PRESET} {len(base)}列 指紋 {F.signature(base)} / + ed {args.set} {len(ed)}列 "
           f"→ {len(base) + len(ed)}列 指紋 {F.signature(base + ed)}")
     for arm in ARMS:
         print(f"  {LABELS[arm]}")

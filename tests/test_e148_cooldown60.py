@@ -54,7 +54,8 @@ class TestDecided(unittest.TestCase):
         self.assertEqual(E.PARAMS_OF, {"A": "A", "B": "B", "C": "A", "P": "A"})
         self.assertEqual(E.SUBSET_SEED, 20261208)
         self.assertEqual((E.RULE_LINE, E.TP, E.EQUIV_SE), (95.0, 10.0, 1.0))
-        self.assertEqual(E.BASE_PRESET, F.DEFAULT_PRESET)                       # 回す時点の既定（変わったら見直す）
+        # 回した時点の既定（373列）。2026-12-19 の週次から本番の既定は有報47列を含む420列（§124）。この実験は373列のまま
+        self.assertEqual(E.BASE_PRESET, F.FINANCIAL_PRESET)
         self.assertEqual(len(F.columns(E.BASE_PRESET)), 373)
 
     def test_production_default_is_untouched(self):

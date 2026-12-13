@@ -90,6 +90,8 @@ PAIRS = (("A", "J"), ("A", "E"), ("A", "JE"), ("E", "JE"), ("J", "JE"))
 ROWSETS = {"all": "全行", "ed": "EDINET の付いた行", "both": "EDINET と日証金の両方が付いた行"}
 MIN_WINDOW_ROWS = E68.MIN_WINDOW_ROWS
 TAG = "e72"
+#: 土台の列（有報の無い373列。実験68 と同じ名前で固定。2026-12-19 の週次から本番の既定は有報47列を含む420列。§124）
+BASE_PRESET = E68.BASE_PRESET
 log = E68.log
 
 
@@ -97,8 +99,8 @@ log = E68.log
 # 列
 # --------------------------------------------------------------------------- #
 def column_sets() -> dict:
-    """base（本番）/ jsf / ed（時価総額の組み合わせを除く）/ je。互いに重ならないことを確かめる。"""
-    base = F.columns(F.DEFAULT_PRESET)
+    """base（有報の無い373列）/ jsf / ed（時価総額の組み合わせを除く）/ je。互いに重ならないことを確かめる。"""
+    base = F.columns(BASE_PRESET)
     jsf = JF.columns("all")
     mcap = set(EF.columns("mcap"))
     ed = [c for c in EF.columns("all") if c not in mcap]

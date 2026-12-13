@@ -24,7 +24,7 @@
 
 探索（本番の run_tuning.py と同じ作り。違うのはラベルと、ホールドアウトとのあいだのエンバーゴだけ）
   tuning.tune を本番と同じ設定で呼ぶ: 分割 year_cap_date（年×時価総額帯×その日の正例数で層別し、日付単位で5分割）・50試行・
-  目的は分割の平均 PR-AUC・木200本固定・探索範囲も本番のまま・TPE の種 0・373列（features.DEFAULT_PRESET）。
+  目的は分割の平均 PR-AUC・木200本固定・探索範囲も本番のまま・TPE の種 0・373列（回した時点の既定。実験127 の BASE_PRESET）。
   探索に使うのはホールドアウト（直近12か月）より前の行だけ（本番と同じく train_model.holdout_bounds で切る）。エンバーゴは
   ラベルの窓の125営業日（本番は +10% の窓の20営業日。窓より短いと、ホールドアウトの答えが探索側の行の答えに入る）。直近12か月の
   起点は、2倍の窓が最後まで揃っている最後の日（それより後の行は売買が止まった銘柄だけなので、ホールドアウトに入れない）。
@@ -755,11 +755,11 @@ def main(argv: Optional[Sequence[str]] = None, log=print) -> int:
     key, horizon, multiple = TARGET
     xname = E.target_name(horizon, multiple)
 
-    cols = F.columns(F.DEFAULT_PRESET)
+    cols = F.columns(E.BASE_PRESET)                 # 回した時点の既定の373列（実験127 と同じ名前で固定）
     cmap = E.category_map(cols)
     prod = E.production_params(cols)
     sig = F.signature(list(cols))
-    log(f"[setup] 列 {F.DEFAULT_PRESET}（{len(cols)}列・指紋 {sig}）/ 本番の木 {prod.get('n_estimators')}本"
+    log(f"[setup] 列 {E.BASE_PRESET}（{len(cols)}列・指紋 {sig}）/ 本番の木 {prod.get('n_estimators')}本"
         f" / 学習率 {prod.get('learning_rate'):.4g} / 葉 {prod.get('num_leaves')}（本番の lgbm_params.json）")
     counts: Dict[str, int] = {}
     for c in cols:
@@ -835,7 +835,7 @@ def main(argv: Optional[Sequence[str]] = None, log=print) -> int:
     os.makedirs(os.path.dirname(args.params_out), exist_ok=True)
     with open(args.params_out, "w", encoding="utf-8") as fh:
         json.dump({PARAMS_KEY: {**tuned, "_cv": record, "_n_features": len(cols), "_features_sig": sig,
-                                "_preset": F.DEFAULT_PRESET, "_label": {"key": key, "horizon": horizon,
+                                "_preset": E.BASE_PRESET, "_label": {"key": key, "horizon": horizon,
                                                                         "multiple": multiple},
                                 "_bounds": bounds}}, fh, ensure_ascii=False, indent=1)
 

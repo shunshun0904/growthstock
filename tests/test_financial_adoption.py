@@ -16,7 +16,7 @@ class Adoption(unittest.TestCase):
         for name in [*LS.BASE_MODELS,*LS.STRICT_MODELS,'ltr','ltr5']:
             d=A.directory(name,root);d.mkdir(parents=True,exist_ok=True)
             for kind in ['model','oof']:(d/A.local_name(name,kind)).write_bytes((name+kind).encode())
-            meta={'features':F.columns(F.DEFAULT_PRESET)+(list(ltr5.MOVE_COLS) if name=='ltr5' else []),
+            meta={'features':F.columns(F.FINANCIAL_PRESET)+(list(ltr5.MOVE_COLS) if name=='ltr5' else []),
                   'artifactHashes':A.hashes(name,root),'dataSnapshot':'same-frozen-mart'}
             if name not in ['ltr','ltr5']:meta['labelSpec']=LS.for_model(name)
             (d/'meta.json').write_text(json.dumps(meta))
@@ -36,6 +36,13 @@ class Adoption(unittest.TestCase):
             root=Path(t);self.make_models(root);C.verify(root)
             (A.directory('ltr5',root)/'model.joblib').write_bytes(b'wrong')
             with self.assertRaisesRegex(ValueError,'Ranking artifact mismatch'):C.verify(root)
+
+    def test_current_420_column_models_are_not_this_migration(self):
+        # この移行は373列の約束。2026-12-19 の週次からの420列（§124）で学んだものは publish しない
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);self.make_models(root)
+            p=A.directory('lgbm',root)/'meta.json';m=json.loads(p.read_text());m['features']=F.columns(F.DEFAULT_PRESET);p.write_text(json.dumps(m))
+            with self.assertRaisesRegex(ValueError,'Unexpected model features'):C.verify(root)
 
     def test_mixed_training_snapshots_rejected(self):
         with tempfile.TemporaryDirectory() as t:

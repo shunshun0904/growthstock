@@ -38,7 +38,8 @@ class TestDecided(unittest.TestCase):
         self.assertEqual(E.SHIFTS, (0, 2, 4))
         self.assertEqual(E.SEEDS, (42, 7, 123))
         self.assertEqual(E.JUDGE, ("L4", "L6"))
-        self.assertEqual(E.BASE_PRESET, F.DEFAULT_PRESET)               # 回す時点の既定（変わったら見直す）
+        # 回した時点の既定（373列）。2026-12-19 の週次から本番の既定は有報47列を含む420列（§124）。この実験は373列のまま
+        self.assertEqual(E.BASE_PRESET, F.FINANCIAL_PRESET)
         self.assertEqual(len(F.columns(E.BASE_PRESET)), 373)
         self.assertEqual(E.ALGO, "lgbm")
 

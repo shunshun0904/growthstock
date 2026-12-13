@@ -1431,13 +1431,22 @@ class 本番のプリセット(unittest.TestCase):
     """
 
     def test_本番は_all_plus_prog_listing_vol_book_shape_dd_recent_tx(self):
-        """2026-10-18 の夕方、249列 -> 360列（テクニカル指標111列）。運用者の決定（2026-10-18「入れる（2段階）」「今すぐ」、§68）。"""
+        """2026-10-18 の夕方、249列 -> 360列（テクニカル指標111列）。運用者の決定（2026-10-18「入れる（2段階）」「今すぐ」、§68）。
+        その後 373列（財務の入力13列。docs/MODEL_FINANCIAL_INPUT_ADOPTION.md）。2026-12-19 の週次から420列
+        （有報の core+mcap 47列・提出日の125日後から使う。運用者の決定 2026-12-13「12/19 の週次から入れる（推奨）」、§124）。"""
         import features as F
         import technicals as TX
-        self.assertEqual(F.DEFAULT_PRESET, F.LEGACY_PRESET + "_financial")
-        self.assertEqual(len(F.columns(F.DEFAULT_PRESET)), 373)
-        self.assertEqual(F.columns(F.DEFAULT_PRESET),
+        import edinet_features as EF
+        self.assertEqual(F.FINANCIAL_PRESET, F.LEGACY_PRESET + "_financial")
+        self.assertEqual(len(F.columns(F.FINANCIAL_PRESET)), 373)
+        self.assertEqual(F.columns(F.FINANCIAL_PRESET),
                          F.columns(F.LEGACY_PRESET) + F.GROUPS["financial_inputs"])
+        self.assertEqual(F.signature(F.columns(F.FINANCIAL_PRESET)), "7091517f6ec2")
+        self.assertEqual(F.DEFAULT_PRESET, F.FINANCIAL_PRESET + "_edinet")
+        self.assertEqual(len(F.columns(F.DEFAULT_PRESET)), 420)
+        self.assertEqual(F.columns(F.DEFAULT_PRESET),
+                         F.columns(F.FINANCIAL_PRESET) + EF.columns("core") + EF.columns("mcap"))
+        self.assertEqual(F.signature(F.columns(F.DEFAULT_PRESET)), "bd7c1a6aa9fd")      # 実験150 の腕 C と同じ並び
         self.assertEqual(F.columns(F.LEGACY_PRESET),
                          F.columns("all_plus_prog_listing_vol_book_shape_dd_recent") + TX.COLUMNS)
         self.assertEqual(F.signature(F.columns(F.LEGACY_PRESET)), "a0638dfd0880")

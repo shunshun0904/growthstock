@@ -42,7 +42,9 @@ def copy_valuation_if_newer(source, target):
 
 
 def verify(root):
-    expected=F.columns(F.DEFAULT_PRESET)
+    # この移行（360列 → 373列。docs/MODEL_FINANCIAL_INPUT_ADOPTION.md）の約束の列。本番の既定は 2026-12-19 の週次から420列（有報47列。§124）に
+    # 変わるので、既定ではなく名前で固定する（いまこの移行を回し直すと、学習は420列・ここは373列で必ず止まる）
+    expected=F.columns(F.FINANCIAL_PRESET)
     if len(expected)!=373 or expected[-13:]!=FI.COLUMNS:
         raise ValueError('Production feature contract changed during adoption')
     snapshots=[]

@@ -35,7 +35,9 @@ import e72_jsf_edinet_only as E  # noqa: E402
 class TestColumns(unittest.TestCase):
     def test_sets(self):
         s = E.column_sets()
-        self.assertEqual(s["base"], F.columns(F.DEFAULT_PRESET))
+        # 土台は有報の無い373列に名前で固定（2026-12-19 の週次から本番の既定は有報47列を含む420列。§124）
+        self.assertEqual(E.BASE_PRESET, F.FINANCIAL_PRESET)
+        self.assertEqual(s["base"], F.columns(F.FINANCIAL_PRESET))
         self.assertEqual(len(s["base"]), 373)       # 2026-10-18 の夕方から（それまでは239列・249列）
         self.assertEqual(s["jsf"], JF.columns("all"))
         self.assertEqual(len(s["jsf"]), 17)

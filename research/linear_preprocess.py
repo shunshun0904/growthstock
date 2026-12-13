@@ -11,7 +11,7 @@
   符号つき             0.1/99.9%点で切る → 標準化
   正の比率・裾が重い   99.5%点で切る → log1p → 標準化
   正の比率（有界）     0.1/99.9%点で切る → 標準化
-  対称変化率（_sym）   0.5/99.5%点で切る → 標準化
+  対称変化率（_sym・SYM の表）0.5/99.5%点で切る → 標準化
   件数・日数           0.1/99.9%点で切る → 標準化（lvs_n_* は log1p）
   小さい整数・旗・順位 そのまま → 標準化
   カテゴリ             one-hot（v1 と同じ）
@@ -168,6 +168,19 @@ POSITIVE += ("tv_ri_valid_fraction", "tv_ddm_valid_fraction")
 COUNT_DAYS += ("tv_beta_n", "tv_rf_age", "tv_fin_age")
 FLAGS += ("missing_tv_ri", "missing_tv_ddm")
 
+# 有報（EDINET DB の年次）の core+mcap 47列（2026-12-19 の週次から本番。docs/MODEL_ADOPTION_RULES.md §124、
+# research/edinet_features.py）。型は定義から決めた（学習データの範囲でも確かめた）:
+#   前年比・2〜3年の変化・天井からの戻り・落ち込み = 対称変化率 (a−b)/((|a|+|b|)/2) で −2〜2（落ち込みは −2〜0）。
+#   名前に _sym が無いので SYM の表で持つ。加速 = 前年比の差で −4〜4。V字回復・最高更新 = 0 / 1
+#   ÷ 時価総額: FCF・ネットキャッシュ・利益剰余金・自己株の増加は符号つき。EV÷EBITDA は EV（時価総額 − ネットキャッシュ）が
+#   負になりうるので符号つき。政策保有株・配当の支払いは 0 以上。どれも右か両方の裾が長い
+_ED_ITEMS = ("revenue", "operating_income", "net_income", "adjusted_eps")
+SYM = tuple(f"ed_{c}_{k}" for c in _ED_ITEMS for k in ("yoy1", "yoy2", "yoy3", "chg2y", "chg3y", "recovery3", "dip3"))
+SIGNED += tuple(f"ed_{c}_accel" for c in _ED_ITEMS)
+FLAGS += tuple(f"ed_{c}_{k}" for c in _ED_ITEMS for k in ("vshape3", "high4"))
+SIGNED_HEAVY += ("ed_fcf_yield", "ed_netcash_mcap", "ed_ev_ebitda", "ed_re_mcap", "ed_buyback_yield")
+POSITIVE_HEAVY += ("ed_xhold_mcap", "ed_div_yield")
+
 RANK = (
     "progress_pct",
 )
@@ -199,7 +212,7 @@ def kind_of(col: str) -> str:
         return "small_int"
     if col in RANK:
         return "rank"
-    if "_sym" in col:
+    if "_sym" in col or col in SYM:
         return "sym"
     if col in COUNT_DAYS:
         return "count_log" if col.startswith(COUNT_LOG_PREFIX) else "count"

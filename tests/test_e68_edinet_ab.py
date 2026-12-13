@@ -46,9 +46,13 @@ class TestColumnSets(unittest.TestCase):
         self.assertEqual(core | uniq, set(E.column_set("all")))
 
     def test_no_overlap_with_production_columns(self):
-        base = set(F.columns(F.DEFAULT_PRESET))
+        # 土台は有報の無い373列に名前で固定（2026-12-19 の週次から本番の既定は有報の core+mcap 47列を含む420列。§124）
+        self.assertEqual(E.BASE_PRESET, F.FINANCIAL_PRESET)
+        base = set(F.columns(E.BASE_PRESET))
         self.assertEqual(len(base), 373)            # 2026-10-18 の夕方から（それまでは239列・249列）
         self.assertFalse(base & set(E.column_set("all")))
+        prod = set(F.columns(F.DEFAULT_PRESET))
+        self.assertEqual(prod - base, set(E.column_set("core+mcap")))     # 本番に入ったのは core+mcap だけ
 
     def test_unknown_name(self):
         with self.assertRaises(KeyError):

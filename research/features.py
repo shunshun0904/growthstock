@@ -532,8 +532,17 @@ PRESETS: Dict[str, List[str]] = {
 LEGACY_PRESET = "all_plus_prog_listing_vol_book_shape_dd_recent_tx"
 from financial_schema import COLUMNS as FINANCIAL_INPUT_COLUMNS
 GROUPS["financial_inputs"] = list(FINANCIAL_INPUT_COLUMNS)
-DEFAULT_PRESET = LEGACY_PRESET + "_financial"
-PRESETS[DEFAULT_PRESET] = PRESETS[LEGACY_PRESET] + ["financial_inputs"]
+#: 373列（2026-11-04〜2026-12-18 の週次まで本番。財務の13列を足したもの）。実験の土台に名前で残す
+FINANCIAL_PRESET = LEGACY_PRESET + "_financial"
+PRESETS[FINANCIAL_PRESET] = PRESETS[LEGACY_PRESET] + ["financial_inputs"]
+#: EDINET DB の有価証券報告書の年次の値から作る47列（research/edinet_features.py の core 40列 + 時価総額との組み合わせ7列）。
+#: 年次の値は提出日の125日後から使う（本番の取り込みが各社を約4か月ごとに取り直すのに合わせる。build_dataset.EDINET_LAG_DAYS）。
+#: 実験150（docs/MODEL_ADOPTION_RULES.md §124）で8本とも「下がらない」（全行の窓の C−A の z > −2）、参考の §7 は +10% の
+#: lgbm・cat が満たす。運用者の選択（2026-12-13）「12/19 の週次から入れる（推奨）」で、2026-12-19（土）の週次から8本とも420列。
+from edinet_features import columns as _edinet_columns
+GROUPS["edinet_core_mcap"] = list(_edinet_columns("core")) + list(_edinet_columns("mcap"))
+DEFAULT_PRESET = FINANCIAL_PRESET + "_edinet"
+PRESETS[DEFAULT_PRESET] = PRESETS[FINANCIAL_PRESET] + ["edinet_core_mcap"]
 
 #: 値の定義を変えた列と、その日（予測日）。学習と予測の一致チェック（check_train_serve）は、
 #: この日より前に控えた行をその列では比べない。前の定義で控えた値と新しい定義で作り直した

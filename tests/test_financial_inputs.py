@@ -12,7 +12,9 @@ from export_valuations import clean
 class FinancialInputs(unittest.TestCase):
     def test_production_schema_is_the_c_arm_without_price_statistics(self):
         self.assertEqual(len(FI.COLUMNS),13)
-        self.assertEqual(F.columns(F.DEFAULT_PRESET),F.columns(F.LEGACY_PRESET)+FI.COLUMNS)
+        self.assertEqual(F.columns(F.FINANCIAL_PRESET),F.columns(F.LEGACY_PRESET)+FI.COLUMNS)
+        # 2026-12-19 の週次から本番は420列（有報47列を後ろに足す。§124）。財務の入力13列はそのまま残る
+        self.assertEqual(F.columns(F.DEFAULT_PRESET)[:373],F.columns(F.FINANCIAL_PRESET))
         self.assertFalse(any(x.endswith('_rel') for x in FI.COLUMNS))
 
     def test_live_seam_uses_prior_disclosures_and_preserves_unavailable_beta(self):

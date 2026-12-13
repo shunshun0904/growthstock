@@ -343,6 +343,12 @@ SCALECAT_SMALL_SPLIT = _sweep_override("SCALECAT_SMALL_SPLIT", True, _flag)
 #:    長い売買停止）。78週の高値・履歴の長さ・上場日・ラベルの先の値は区間の中だけで作り、銘柄一覧の結合も区間より
 #:    前の記録を使わない。0 なら分けない（2026-12-13 までの本番）。運用者の選択は 120（12/13 の data-raw で6番号）
 SPLIT_CODE_GAP_DAYS = _sweep_override("SPLIT_CODE_GAP_DAYS", 120, int)
+#: EDINET DB の有価証券報告書の年次の値（features.GROUPS["edinet_core_mcap"] の47列）を、提出日の何日後から使うか。
+#: 本番の取り込み（EDINET DB の無料枠。月850社・1日85社で、古い順に各社を約4か月ごとに取り直す）では、新しい値が本番で
+#: 使えるのは提出のおよそ1週間〜4か月後なので、学習でも予測でもいちばん遅い場合に合わせる（運用者の選択 2026-12-13
+#: 「学習を本番の遅れに合わせる」「固定で約4か月遅らせる（推奨）」。docs/MODEL_ADOPTION_RULES.md §124）。
+#: 2026-12-19 の週次から8本とも420列（運用者の選択「12/19 の週次から入れる（推奨）」）
+EDINET_LAG_DAYS = _sweep_override("EDINET_LAG_DAYS", 125, int)
 #: ③ で見る規模区分の名前
 SCALECAT_SMALL1 = "TOPIX Small 1"
 SCALECAT_SMALL2 = "TOPIX Small 2"
@@ -3465,6 +3471,55 @@ class CandidateFunnel:
                              f"{'' if s['active'] else '（無効）'}" for s in self.stages))
 
 
+def attach_edinet(samples: pd.DataFrame, data_dir: str) -> tuple:
+    """
+    features.GROUPS["edinet_core_mcap"] の47列を付ける（research/edinet_features.py。年次の値は提出日の EDINET_LAG_DAYS 日後
+    から。時価総額との組み合わせ7列は market_cap（億円）と組む）。行と順番は変えない。(samples, 記録) を返す。
+    edinet_fin.parquet が無い・読めない・空のとき、学習データ（KEEP_UNLABELED=False）は止める（47列が全部欠測のまま学ばない）。
+    予測（--keep-unlabeled）は止めずに47列を欠測で出し、件数を出す（運用者の選択 2026-12-13「学習は止め、予測は続ける（推奨）」）。
+    """
+    import edinet_features as EDF
+
+    cols = list(features.GROUPS["edinet_core_mcap"])
+    path = os.path.join(data_dir, os.path.basename(EDF.FIN))
+    fin, why = None, None
+    if not os.path.exists(path):
+        why = "が無い"
+    else:
+        try:
+            fin = EDF.load_fin(path)
+            if not len(fin):
+                why = "の中身が空"
+        except Exception as e:  # 壊れたファイル・読めない形式
+            why = f"を読めない（{type(e).__name__}）"
+    info = {"lagDays": int(EDINET_LAG_DAYS), "rows": int(len(samples))}
+    if why:
+        if not KEEP_UNLABELED:
+            raise SystemExit(f"[edinet] EDINET の財務（{os.path.basename(path)}）{why}。学習データは作らない"
+                             "（47列が全部欠測のまま学ばない。fetch-edinetdb.yml の成果物。Release data-raw の edinet_*）")
+        print(f"[warn] [edinet] EDINET の財務（{os.path.basename(path)}）{why}。予測は止めずに47列を欠測で出す"
+              f"（{len(samples):,}行）")
+        for c in cols:
+            samples[c] = np.nan
+        return samples, {**info, "missing": why, "covered": 0}
+    att = EDF.attach(samples[["Code", "Date", "market_cap"]],
+                     EDF.feature_frame(EDF.annual_panel(fin, lag_days=EDINET_LAG_DAYS)))
+    if len(att) != len(samples) or not att.index.equals(samples.index):
+        raise SystemExit("[edinet] EDINET の列を付けたら行か順番が変わった")
+    absent = [c for c in cols if c not in att.columns]
+    if absent:
+        raise SystemExit(f"[edinet] edinet_features が作らない列がある: {absent}")
+    for c in cols:
+        samples[c] = pd.to_numeric(att[c], errors="coerce").astype(float).to_numpy()
+    cov = att["ed_fiscal_year"].notna()
+    filled = samples.loc[cov.to_numpy(), cols].notna().mean() if cov.any() else pd.Series(0.0, index=cols)
+    info.update({"covered": int(cov.sum()), "companies": int(fin[EDF.KEY].nunique())})
+    print(f"[edinet] 年次の値（提出日の{EDINET_LAG_DAYS}日後から）が付いた行 {int(cov.sum()):,} / {len(samples):,}"
+          f"（{cov.mean() * 100:.1f}%）・EDINET {info['companies']:,}社 / 47列の充足（付いた行の中で）最小 "
+          f"{filled.min() * 100:.1f}%・中央 {filled.median() * 100:.1f}%")
+    return samples, info
+
+
 def build(data_dir: str, out_path: str) -> pd.DataFrame:
     bars = load_parts("bars", data_dir)
     # 予測の日の絞り込みの件数（予測用のときだけ。数えるだけで、行には触らない）
@@ -3976,6 +4031,9 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     for col in FI.COLUMNS:
         samples[col] = finance[col].to_numpy()
 
+    # EDINET DB の年次の値（core+mcap 47列。2026-12-19 の週次から本番。docs/MODEL_ADOPTION_RULES.md §124）
+    samples, edinet_info = attach_edinet(samples, data_dir)
+
     print("\n[rank] 横断面正規化（同一日付内のパーセンタイル順位）")
     samples = add_cross_sectional_ranks(samples, features.RAW_FOR_RANK)
 
@@ -4105,6 +4163,8 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
         "minTradingValue": MIN_TRADING_VALUE,
         "excludeMktCodes": list(EXCLUDE_MKT_CODES),
         "excludeNonCommon": bool(EXCLUDE_NON_COMMON),
+        # EDINET の47列（年次の値を提出日の何日後から使ったか・付いた行。§124）
+        "edinet": edinet_info,
     }
     if funnel is not None:
         # 予測の日の絞り込みの件数（予測用のときだけ。research/prediction_status.py が状態と理由を決める）

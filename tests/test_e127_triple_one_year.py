@@ -153,7 +153,10 @@ class TripleLabelTest(unittest.TestCase):
 
 class CategoryTest(unittest.TestCase):
     def test_every_production_column_has_a_category(self):
-        cols = F.columns(F.DEFAULT_PRESET)
+        # 回した時点の既定の373列に名前で固定（2026-12-19 の週次から本番は有報47列を含む420列。§124）
+        self.assertEqual(X.BASE_PRESET, F.FINANCIAL_PRESET)
+        cols = F.columns(X.BASE_PRESET)
+        self.assertEqual(len(cols), 373)
         cmap = X.category_map(cols)
         self.assertEqual(len(cmap), len(cols))
         self.assertEqual(set(cmap.values()), {c for c, _ in X.CATEGORIES})
@@ -226,7 +229,7 @@ def synthetic_inputs(seed=0):
     ds = ds[ds["future_rise"].notna()]
     ds["label"] = LS.labels(ds, "lgbm")
     ds = ds[ds["label"].notna()].copy()
-    cols = F.columns(F.DEFAULT_PRESET)
+    cols = F.columns(X.BASE_PRESET)
     noise = rng.normal(size=(len(ds), len(cols)))
     feat = pd.DataFrame(noise, columns=cols, index=ds.index)
     ds = pd.concat([ds, feat], axis=1)

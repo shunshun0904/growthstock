@@ -22,7 +22,7 @@
   使う行は、すべてのラベル（+10%・3倍・2倍）が分かる行（3つのラベルを同じ行で比べるため。2倍だけなら使える直近半年ぶんは使わない）。
 
 比べ方（読み方に入れるもの）
-  同じ行（すべてのラベルが分かる新高値の候補）・同じ373列（features.DEFAULT_PRESET）・同じ木（本番の research/lgbm_params.json の
+  同じ行（すべてのラベルが分かる新高値の候補）・同じ373列（回した時点の features.DEFAULT_PRESET。BASE_PRESET に名前で固定）・同じ木（本番の research/lgbm_params.json の
   373列のパラメータ。木200本。scale_pos_weight = 負例/正例 は本番と同じ扱い）で、ラベルだけを替えて LightGBM を学習し、
   列ごとの gain を合計に対する割合にして、区分ごとに足す。ラベルの効き目だけを見るため、新しいラベル用に探索し直しはしない。
   ぶれ: 学習に使う期間（判断日が 2021・2022・2023・2024 年末まで / 全部）× 種（0・1・2）の15組。
@@ -121,6 +121,9 @@ COLUMN_CATEGORY = {
     "missing_tv_ri": "fund", "missing_tv_ddm": "fund",
 }
 BASE = ("p10", "+10%（本番）")
+#: 列の組（回した時点の既定の373列）。2026-12-19 の週次から本番の既定は有報47列を含む420列（§124）で、足した列の
+#: 区分は決めていないので、既定ではなく名前で固定する
+BASE_PRESET = "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial"
 
 
 def target_name(horizon: int, multiple: float) -> str:
@@ -264,11 +267,11 @@ def direction(pairs: Sequence[Tuple[float, float]], name: str) -> str:
 def production_params(cols: Sequence[str]) -> Dict:
     """本番の373列の木のパラメータ。373列で探索したもの（列の指紋）でなければ止める。"""
     store = tuning.load_params()
-    rec = store.get(F.DEFAULT_PRESET) or {}
+    rec = store.get(BASE_PRESET) or {}
     if rec.get("_features_sig") != F.signature(list(cols)):
         raise SystemExit(f"パラメータが {len(cols)}列で探索したものではない（指紋 {rec.get('_features_sig')} / "
                          f"{F.signature(list(cols))}）")
-    p = {k: v for k, v in tuning.params_for(F.DEFAULT_PRESET).items() if not str(k).startswith("_")}
+    p = {k: v for k, v in tuning.params_for(BASE_PRESET).items() if not str(k).startswith("_")}
     p["verbose"] = -1
     return p
 
@@ -570,10 +573,10 @@ def main(argv: Optional[Sequence[str]] = None, log=print) -> int:
     targets = parse_targets(args.targets)
     labels = labels_for(targets)
 
-    cols = F.columns(F.DEFAULT_PRESET)
+    cols = F.columns(BASE_PRESET)
     cmap = category_map(cols)
     params = production_params(cols)
-    log(f"[setup] 列 {F.DEFAULT_PRESET}（{len(cols)}列・指紋 {F.signature(list(cols))}）/ 木 {params.get('n_estimators')}本"
+    log(f"[setup] 列 {BASE_PRESET}（{len(cols)}列・指紋 {F.signature(list(cols))}）/ 木 {params.get('n_estimators')}本"
         f" / 学習率 {params.get('learning_rate'):.4g} / 葉 {params.get('num_leaves')}（本番の lgbm_params.json）")
     counts: Dict[str, int] = {}
     for c in cols:

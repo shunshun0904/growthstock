@@ -170,7 +170,7 @@ class PrecisionTest(unittest.TestCase):
 
     def test_peak_ratio_rebuilds_the_two_times_label_exactly(self):
         ds, bars = synthetic_inputs()
-        df, _ = E.build_frame(ds, bars, [X.TARGET], F.columns(F.DEFAULT_PRESET), log=lambda *a, **k: None)
+        df, _ = E.build_frame(ds, bars, [X.TARGET], F.columns(E.BASE_PRESET), log=lambda *a, **k: None)
         df["peak_ratio"] = X.peak_ratio(bars, df)
         self.assertEqual(X.ratio_mismatch(df), 0.0)
         self.assertGreater(int(df["x2"].sum()), 0)
