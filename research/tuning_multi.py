@@ -439,15 +439,19 @@ def study_name(algo: str, n_splits: int, train_to: str, cols: List[str],
 def tune(algo: str, df: pd.DataFrame, cols: List[str], *, n_trials: int = 50,
          n_splits: int = 5, seed: int = SEED, verbose: bool = True,
          scheme: str = tuning.PRODUCTION_CV, objective: str = tuning.PRODUCTION_OBJECTIVE,
-         label_spec=None) -> Dict:
+         label_spec=None, warm: Optional[Dict] = None) -> Dict:
     """
     1アルゴリズムを探索する。df はホールドアウトより手前だけを渡すこと。
 
     分割は tuning.cv_folds（既定は本番と同じ tuning.PRODUCTION_CV。実験で別の方式を
     試すときは scheme で渡す）。どの方式も日付単位で切る。同じ日の銘柄は
     地合いを共有するので、行単位で切ると同じ日が訓練と検証に分かれ、検証が楽になる。
+
+    warm（前回の最良。tune_budget.plan）を渡すと、新しい study の1試行目にそれを測ってから残りを探す（週次の 30試行の週）。
+    同じ週のやり直しで完了済みの試行を引き継ぐときは入れ直さない（1回目の実行で入れてある）。
     """
     import optuna
+    import tune_budget as TB
     from train_model import EMBARGO_DAYS
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -511,10 +515,14 @@ def tune(algo: str, df: pd.DataFrame, cols: List[str], *, n_trials: int = 50,
                 if t.state == optuna.trial.TrialState.COMPLETE])
     if done and verbose:
         print(f"  [{algo}] 完了済み {done}試行を引き継ぐ（残り {max(0, n_trials-done)}）")
+    if not done:
+        TB.enqueue(study, warm)
     remain = max(0, n_trials - done)
     if remain:
         study.optimize(_trial_objective, n_trials=remain, show_progress_bar=False)
     at = study.best_trial.user_attrs
+    complete = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
+    warm_info = TB.warm_result(complete, warm, study.best_trial.number)
     out = {
         "params": dict(study.best_params),
         "_cv": {
@@ -523,6 +531,8 @@ def tune(algo: str, df: pd.DataFrame, cols: List[str], *, n_trials: int = 50,
             "fold_windows": tuning.fold_windows(folds),
             "objective": objective, "objective_value": round(float(study.best_value), 4),
             "n_trials": n_trials, "n_estimators": N_ESTIMATORS,
+            # 前回の最良から始めたか（tune_budget。warm のときだけ。前回の最良のその週の値と、最良がそのままだったか）
+            "warm_start": warm is not None, **warm_info,
             # 目的関数が何であれ、最良の試行の PR-AUC の平均（前の週との比較用）
             "mean_pr_auc": round(float(at.get("mean_pr_auc", study.best_value)), 4),
             "std": round(float(at.get("score_std", 0.0)), 4),
@@ -545,6 +555,10 @@ def tune(algo: str, df: pd.DataFrame, cols: List[str], *, n_trials: int = 50,
         print(f"  [{algo}] PR-AUC {cv['mean_pr_auc']:.4f} "
               f"(±{cv['std']:.4f}) / ROC-AUC {cv['mean_roc_auc']:.4f} / "
               f"正例率 {cv['base_rate']*100:.1f}%")
+        if warm is not None:
+            print(f"  [{algo}] 前回の最良をこの週のデータで測った値 {warm_info.get('warm_value')} / "
+                  + ("最良は前回の最良のまま" if warm_info.get("best_is_warm") else
+                     f"最良は試行{study.best_trial.number}（前回の最良より良い）"))
         print(f"  [{algo}] {out['params']}")
     return out
 

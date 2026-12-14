@@ -30,6 +30,7 @@ import pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import features as F  # noqa: E402
 import tuning  # noqa: E402
+import tune_budget as TB  # noqa: E402
 import label_specs as LS
 from train_model import (  # noqa: E402
     DATA_DIR, EMBARGO_DAYS, HOLDOUT_MONTHS, holdout_bounds,
@@ -48,10 +49,33 @@ def tuning_cutoff(dates: pd.Series, args) -> pd.Timestamp:
     return train_end
 
 
+def plan_for(prev: Optional[dict], cols: List[str], label_spec, scheme: str, objective: str,
+             model: str) -> "TB.Plan":
+    """
+    その週の試行回数と、1試行目に測る前回の最良（tune_budget）。前回の記録（lgbm_params.json の同じ鍵）と比べて、
+    列・目的変数・木の本数・分割・目的関数・モデルの型が同じで、前回の最良が今の探索の範囲の中なら 30試行（前回の最良から）、
+    どれかが違えば（列が変わった週など）100試行。
+    """
+    lo, hi = tuning.lr_range(tuning.SEARCH_N_ESTIMATORS)
+    dists = TB.space_of(lambda t: tuning.lgbm_space(t, lo, hi))
+    prev = prev or {}
+    cv = prev.get("_cv", {}) or {}
+    prev_params = {k: v for k, v in prev.items() if not k.startswith("_")} or None
+    checks = [("列", prev.get("_features_sig"), F.signature(cols)),
+              ("目的変数の定義", cv.get("label_spec"), label_spec),
+              ("木の本数", cv.get("n_estimators"), tuning.SEARCH_N_ESTIMATORS),
+              ("分割", cv.get("scheme"), scheme),
+              ("目的関数", cv.get("objective", "pr_auc"), objective),
+              ("モデルの型", cv.get("model", "classifier"), model)]
+    return TB.plan(prev_params, checks, dists)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="LightGBM のパラメータ探索")
     ap.add_argument("--dataset", default=os.path.join(DATA_DIR, "dataset.parquet"))
-    ap.add_argument("--n-trials", type=int, default=50)
+    ap.add_argument("--n-trials", type=int, default=None,
+                    help="試行回数。省くと週次の決め方（tune_budget: 初回・列やラベルが変わった週は100、ほかは前回の最良から30。"
+                         "環境変数 TUNE_FULL=1 なら100）。数を渡すと前回の最良からは始めない（実験用）")
     ap.add_argument("--features", nargs="*", default=None,
                     help=f"探索するプリセット。既定: {' '.join(DEFAULT_PRESETS)}")
     ap.add_argument("--holdout-months", type=int, default=HOLDOUT_MONTHS,
@@ -101,17 +125,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         el = time.time() - t0
         print(f"\n[{i}/{len(presets)}] {preset} ({len(cols)}列) "
               f"— 経過 {el/60:.1f}分")
-        params = tuning.tune(tune_df, cols, n_trials=args.n_trials,
-                             n_splits=args.n_splits, embargo_days=EMBARGO_DAYS,
-                             scheme=args.cv, model=args.model, objective=args.objective,
-                             label_spec=LS.for_model("lgbm") if args.model == "classifier" else None)
-        # 探索の記録を一緒に保存する。params_for が読むときに落とすので
-        # LightGBM には渡らない
         # LTR は同じ特徴量セットでも目的関数が違うので鍵を分ける
         key = preset + ("__ltr" if args.model == "ranker" else "")
+        label_spec = LS.for_model("lgbm") if args.model == "classifier" else None
+        tp = (TB.explicit(args.n_trials) if args.n_trials is not None
+              else plan_for(store.get(key), cols, label_spec, args.cv, args.objective, args.model))
+        print(f"  [tune] {tp.describe()}")
+        params = tuning.tune(tune_df, cols, n_trials=tp.n_trials,
+                             n_splits=args.n_splits, embargo_days=EMBARGO_DAYS,
+                             scheme=args.cv, model=args.model, objective=args.objective,
+                             label_spec=label_spec, warm=tp.warm)
+        # 探索の記録を一緒に保存する。params_for が読むときに落とすので
+        # LightGBM には渡らない
         # どの列で探索したかを残す。学習側（train_production）が、学習する
         # 列と同じ列で探索したパラメータかを確かめるのに使う
-        store[key] = {**params, "_cv": dict(tuning.LAST_CV),
+        store[key] = {**params, "_cv": {**tuning.LAST_CV, **tp.record()},
                       "_n_features": len(cols),
                       "_features_sig": F.signature(cols),
                       "_preset": preset}

@@ -49,6 +49,12 @@ on:
         description: '画面に並べる追加モデルのうち、これだけ探索・学習する（例: lgbm_k15,xgb_k15,cat_k15。空なら +10%の木3本とランキング学習（ranking=no なら +10%の木3本だけ）。+15%の3本は指定したときだけ。ltr はランキング学習だけ、ltr5 は直近5営業日の組のランキング学習だけ（tune=yes なら木の形も探索し直す）。1.8σ の4本は 2026-10-24 に、ロジスティック回帰（logit・logit_k15）は 2026-11-02 の予測から外した（名指ししても止まる）。指定すると基準モデル（+10%の LightGBM）は触らない）'
         required: false
         default: ''
+      full_tune:
+        description: '探索を 100試行でやり直す（既定 no: 初回・列やラベルが変わった週は自動で 100試行、ほかは前回の最良を1試行目に測って 30試行。research/tune_budget.py。2026-12-14 の運用者の依頼）'
+        required: false
+        type: choice
+        options: ['no', 'yes']
+        default: 'no'
       ranking:
         description: 'ランキング学習（日次 ltr・直近5営業日の組 ltr5）も回すか。日曜 09:10 の回は no（ランキング学習は日曜 14:10 の回が only=ltr,ltr5 で作る。2026-10-30 の運用者の選択「日曜 14:10 に分ける」）。no のときに only へ ltr・ltr5 を書くと止まる'
         required: false
@@ -94,8 +100,16 @@ jobs:
     # （実験117 の実測で探索 31.6分。2026-10-30 の試しの回で 37.2分。上限 60分）。同じ回からロジスティック回帰（探索 29〜74分）を
     # 外し、ランキング学習2本は日曜 14:10 の別の回（only=ltr,ltr5。試しの回の実測で ltr5 だけなら 55分）に分けた
     #
+    # 2026-12-19 の回から、探索の試行は週次の決め方（research/tune_budget.py。運用者の依頼 2026-12-14「初回のみ optuna の試行回数を
+    # 100 にして、以降はそれを初期値として、optuna の試行回数を 30 にしてほしい」）: 初回・列やラベルが変わった週・入力 full_tune=yes は
+    # 100試行、ほかは前回の最良を1試行目に測って 30試行（それまではいつも 50試行）。100試行の週は探索が約2倍（12/12 の実測と
+    # 420列から見込むと、土曜 00:00 の回 約3時間・04:00 の回 約4時間半・08:00 の回 約2時間半）なので、上限を 330 -> 355分に上げた
+    #
     # 実際の打ち切りはステップ単位で掛けてあるので、ここは最後の砦
-    timeout-minutes: 330
+    timeout-minutes: 355
+    env:
+      # 1 なら探索を必ず 100試行（tune_budget.FORCE_ENV）
+      TUNE_FULL: ${{ inputs.full_tune == 'yes' && '1' || '' }}
     steps:
       # ジョブの始まりの時刻。ランキング学習の探索（Tune ranking model）は、ジョブの上限までの残りが足りなければ飛ばす
       - name: Start time
@@ -212,8 +226,9 @@ jobs:
           # 分割は層別（year_cap_date）。前進分割（walkforward）は候補で、実験73 の結果を
           # 見て運用者が決める（docs/MODEL_ADOPTION_RULES.md §32）。変えるときは
           # tuning.PRODUCTION_CV と一緒に
-          python3 research/run_tuning.py --n-trials 50 --cv year_cap_date \
-            --features $PRESETS --n-splits 5 2>&1 | tail -30
+          # 試行回数は週次の決め方（回数の引数は渡さない。research/tune_budget.py: 初回・列やラベルが変わった週は 100、ほかは 30）
+          python3 research/run_tuning.py --cv year_cap_date \
+            --features $PRESETS --n-splits 5 2>&1 | tail -34
 
       - name: Train production model
         if: steps.scope.outputs.only == ''
@@ -245,7 +260,8 @@ jobs:
         # （10/04 は4モデルで 94分。logit が最長で 29〜74分）。210分なら余裕がある
         # 2026-10-18、210 -> 270分。列の組を360列（テクニカル指標111列を足した。§68）にしたので探索が延びる（実験105 の実測で
         # lgbm 1.3〜1.7倍）。直近の土曜の2回は 81分・136分（10/17）で、1.7倍なら約230分。ジョブの上限 330分の中に収める
-        timeout-minutes: 270
+        # 2026-12-19 は 100試行・420列（12/12 の 50試行・373列で 67〜69分。約2.4倍で 約165分の見込み）。270 -> 300分
+        timeout-minutes: 300
         continue-on-error: true
         env:
           ONLY: ${{ steps.scope.outputs.models }}
@@ -281,18 +297,19 @@ jobs:
       # 年×時価総額帯で層別した日付単位の5分割・種0・50試行・木200本固定・目的は検証分割の日付内 NDCG@5）。
       # 運用者の指示（2026-10-29）「日曜の再学習に毎週の探索を入れてください」。実験114c（docs/MODEL_ADOPTION_RULES.md §78-10）の
       # 実測で1回 14〜20分。最後まで終わったときだけ research/ltr_params.json を書き換え、下の Train ranking model がその木の形で
-      # 学習する。落ちたり時間切れになったりしたら前の木の形のまま（continue-on-error）。ジョブの上限（330分）までの残りが、
-      # この探索の上限（45分）と学習・上げ・コミットの分（あわせて45分）に足りなければ探索しない
+      # 学習する。落ちたり時間切れになったりしたら前の木の形のまま（continue-on-error）。ジョブの上限（355分）までの残りが、
+      # この探索の上限（100分）と学習・上げ・コミットの分（あわせて45分）に足りなければ探索しない。
+      # 2026-12-19 は 100試行・420列（12/12 の 50試行で 16.7分。約2.4倍で 約40分の見込み）。上限 45 -> 100分
       - name: Tune ranking model
         if: inputs.tune == 'yes' && steps.scope.outputs.ltr == 'yes'
-        timeout-minutes: 45
+        timeout-minutes: 100
         continue-on-error: true
         env:
           JOB_START: ${{ steps.start.outputs.t }}
         run: |
-          left=$(( 330 * 60 - ($(date +%s) - JOB_START) ))
-          if [ "$left" -lt $(( 90 * 60 )) ]; then
-            echo "ジョブの上限まで残り $((left / 60))分。探索（上限45分）と学習・上げ・コミットに足りないので探索しない（前の木の形のまま）" | tee -a retrain.log
+          left=$(( 355 * 60 - ($(date +%s) - JOB_START) ))
+          if [ "$left" -lt $(( 145 * 60 )) ]; then
+            echo "ジョブの上限まで残り $((left / 60))分。探索（上限100分）と学習・上げ・コミットに足りないので探索しない（前の木の形のまま）" | tee -a retrain.log
             exit 0
           fi
           python3 research/tune_ltr.py 2>&1 | tee -a retrain.log
@@ -312,18 +329,19 @@ jobs:
       # run_tuning.py と同じ打ち切り・判断日を暦月の塊にした5分割（前後4営業日を訓練から外す）・種0・50試行・木200本固定・目的は
       # 検証分割の組の中の NDCG@5）。運用者の選択「画面に並べて確かめる」（2026-10-30。docs/MODEL_ADOPTION_RULES.md §82-6）。
       # 実験117 の実測で 31.6分。最後まで終わったときだけ research/ltr5_params.json を書き換える（落ちたり時間切れになったりしたら
-      # 前の木の形のまま。continue-on-error）。ジョブの上限（330分）までの残りが、この探索の上限（60分）と学習・上げ・コミットの分
-      # （あわせて45分）に足りなければ探索しない
+      # 前の木の形のまま。continue-on-error）。ジョブの上限（355分）までの残りが、この探索の上限（160分）と学習・上げ・コミットの分
+      # （あわせて45分）に足りなければ探索しない。2026-12-19 は 100試行・424列（12/12 の 50試行で 40.6分。約2.4倍で 約100分の見込み）。
+      # 上限 60 -> 160分
       - name: Tune 5-day ranking model
         if: inputs.tune == 'yes' && steps.scope.outputs.ltr5 == 'yes'
-        timeout-minutes: 60
+        timeout-minutes: 160
         continue-on-error: true
         env:
           JOB_START: ${{ steps.start.outputs.t }}
         run: |
-          left=$(( 330 * 60 - ($(date +%s) - JOB_START) ))
-          if [ "$left" -lt $(( 105 * 60 )) ]; then
-            echo "ジョブの上限まで残り $((left / 60))分。探索（上限60分）と学習・上げ・コミットに足りないので探索しない（前の木の形のまま）" | tee -a retrain.log
+          left=$(( 355 * 60 - ($(date +%s) - JOB_START) ))
+          if [ "$left" -lt $(( 205 * 60 )) ]; then
+            echo "ジョブの上限まで残り $((left / 60))分。探索（上限160分）と学習・上げ・コミットに足りないので探索しない（前の木の形のまま）" | tee -a retrain.log
             exit 0
           fi
           python3 research/tune_ltr5.py 2>&1 | tee -a retrain.log

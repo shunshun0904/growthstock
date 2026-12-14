@@ -15,7 +15,8 @@
 条件（lgbm と完全に同一）
   分割      年 × 時価総額帯で層別・日付単位で分割・5分割
   目的関数  分割平均の PR-AUC
-  試行数    50
+  試行数    週次の決め方（research/tune_budget.py。2026-12-19 から）: 初回・列やラベルが変わった週は 100、
+            ほかは前回の最良を1試行目に測って 30（それまでは毎週 50）
   木の本数  200 固定
   期間      ホールドアウト（直近12ヶ月）より手前のみ。実測 17,449件・
             2018-04-03 〜 2025-03-21
@@ -55,10 +56,29 @@ import features as F  # noqa: E402
 import lab  # noqa: E402
 import label_specs as LS
 import models as M  # noqa: E402
+import tune_budget as TB  # noqa: E402
 import tuning_multi as TM  # noqa: E402
 from train_model import EMBARGO_DAYS, HOLDOUT_MONTHS, holdout_bounds  # noqa: E402
 
+#: 2026-12-18 まではいつも 50。今は週ごとに tune_budget.plan で決める（plan_for）。実験のスクリプトが読むので残す
 N_TRIALS = 50
+
+
+def plan_for(algo: str, prev: dict, sig: str) -> "TB.Plan":
+    """
+    その週の試行回数と、1試行目に測る前回の最良（tune_budget）。前回の記録（multi_params.json の同じモデル）と比べて、
+    列・目的変数・木の本数・分割・目的関数が同じで、前回の最良が今の探索の範囲の中なら 30試行（前回の最良から）、
+    どれかが違えば（列が変わった週など）100試行。
+    """
+    cv = (prev or {}).get("_cv", {}) or {}
+    checks = [("列", cv.get("features_sig"), sig),
+              ("目的変数の定義", cv.get("label_spec"), LS.for_model(algo)),
+              ("木の本数", cv.get("n_estimators") if TM.is_tree(algo) else None,
+               TM.N_ESTIMATORS if TM.is_tree(algo) else None),
+              ("分割", cv.get("scheme"), TM.tuning.PRODUCTION_CV),
+              ("目的関数", cv.get("objective", "pr_auc"), TM.tuning.PRODUCTION_OBJECTIVE)]
+    dists = TB.space_of(TM.SPACES[TM.base_algo(algo)])
+    return TB.plan((prev or {}).get("params"), checks, dists)
 
 
 def why_retune(prev: dict, train_to: str, sig: str,
@@ -122,7 +142,8 @@ def main() -> int:
     sub = df[(d <= train_end) & df["label"].notna()]
     print(f"探索期間 {d.min().date()} 〜 {train_end.date()} / {len(sub):,}件 / "
           f"正例率 {sub['label'].mean()*100:.1f}%")
-    print(f"対象: {', '.join(algos)} / 各{N_TRIALS}試行 / 列 {preset}（{len(cols)}列・指紋 {sig}）")
+    print(f"対象: {', '.join(algos)} / 試行は週次の決め方（初回・列やラベルが変わった週は {TB.FULL_TRIALS}、ほかは前回の最良から "
+          f"{TB.WARM_TRIALS}）/ 列 {preset}（{len(cols)}列・指紋 {sig}）")
     print()
 
     store = TM.load()
@@ -155,9 +176,12 @@ def main() -> int:
         sub_a["label"] = LS.labels(sub_a, algo)
         sub_a = sub_a[sub_a["label"].notna()]
         print(f"  [{algo}] {LS.name(algo)} / {len(sub_a):,}件")
-        store[algo] = TM.tune(algo, sub_a, cols, n_trials=N_TRIALS,
-                              label_spec=LS.for_model(algo))
+        tp = plan_for(algo, store.get(algo, {}), sig)
+        print(f"  [{algo}] {tp.describe()}")
+        store[algo] = TM.tune(algo, sub_a, cols, n_trials=tp.n_trials,
+                              label_spec=LS.for_model(algo), warm=tp.warm)
         store[algo]["_cv"]["preset"] = preset
+        store[algo]["_cv"].update(tp.record())
         # 途中で落ちても結果を失わないよう、1つ終わるたびに保存する
         TM.save(store)
         print(f"  [{algo}] {time.time()-t0:.0f}秒")

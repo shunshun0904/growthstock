@@ -589,12 +589,29 @@ def _fit_one(params: Dict, tr: pd.DataFrame, va: pd.DataFrame,
     return pr, roc, best_iter
 
 
+def lgbm_space(trial, lr_lo: float, lr_hi: float) -> Dict:
+    """
+    LightGBM の探索の範囲（tune の各試行が引く値）。名前と引く順は前のまま（順を変えると TPE の乱数の使い方が変わる）。
+    tune_budget.space_of にも渡す（前回の最良が今の範囲の中かを確かめる）。
+    """
+    return {
+        "learning_rate": trial.suggest_float("learning_rate", lr_lo, lr_hi, log=True),
+        "num_leaves": trial.suggest_int("num_leaves", 7, 127, log=True),
+        "min_child_samples": trial.suggest_int("min_child_samples", 10, 300, log=True),
+        "subsample": trial.suggest_float("subsample", 0.5, 1.0),
+        "colsample_bytree": trial.suggest_float("colsample_bytree", 0.3, 1.0),
+        "reg_alpha": trial.suggest_float("reg_alpha", 1e-8, 10.0, log=True),
+        "reg_lambda": trial.suggest_float("reg_lambda", 1e-8, 10.0, log=True),
+    }
+
+
 def tune(df: pd.DataFrame, cols: List[str], *, n_trials: int = 30,
          seed: int = 0, verbose: bool = True, n_splits: int = 5,
          embargo_days: int = 60, scheme: str = "year",
          model: str = "classifier", n_estimators: Optional[int] = None,
          lr_bounds: Optional[Tuple[float, float]] = None,
-         objective: str = PRODUCTION_OBJECTIVE, label_spec=None) -> Dict:
+         objective: str = PRODUCTION_OBJECTIVE, label_spec=None,
+         warm: Optional[Dict] = None) -> Dict:
     """
     Optuna で探索する。df は「テスト窓より前」のデータだけを渡すこと。
 
@@ -612,8 +629,11 @@ def tune(df: pd.DataFrame, cols: List[str], *, n_trials: int = 30,
     木の本数は探索中ずっと固定する。既定は SEARCH_N_ESTIMATORS（本番の週次実行が
     使う値）。n_estimators / lr_bounds は本数や学習率の範囲を変えて比べる実験のためで、
     lr_bounds を渡さなければ学習率の範囲は本数に合わせる（lr_range）。
+
+    warm（前回の最良。tune_budget.plan）を渡すと、1試行目にそれを測ってから残りを探す（週次の 30試行の週）。
     """
     import optuna
+    import tune_budget as TB
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     n_trees = SEARCH_N_ESTIMATORS if n_estimators is None else int(n_estimators)
@@ -643,20 +663,7 @@ def tune(df: pd.DataFrame, cols: List[str], *, n_trials: int = 30,
                 f"{w['valid_from']}〜{w['valid_to']}（訓練〜{w['train_to']}）" for w in fold_windows(folds)))
 
     def _trial_objective(trial):
-        params = {
-            **FIXED,
-            "n_estimators": n_trees,
-            "learning_rate": trial.suggest_float("learning_rate", lr_lo, lr_hi,
-                                                 log=True),
-            "num_leaves": trial.suggest_int("num_leaves", 7, 127, log=True),
-            "min_child_samples": trial.suggest_int("min_child_samples", 10, 300,
-                                                   log=True),
-            "subsample": trial.suggest_float("subsample", 0.5, 1.0),
-            "subsample_freq": 1,
-            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.3, 1.0),
-            "reg_alpha": trial.suggest_float("reg_alpha", 1e-8, 10.0, log=True),
-            "reg_lambda": trial.suggest_float("reg_lambda", 1e-8, 10.0, log=True),
-        }
+        params = {**FIXED, "n_estimators": n_trees, **lgbm_space(trial, lr_lo, lr_hi), "subsample_freq": 1}
         prs, rocs, iters = [], [], []
         for tr, va in folds:
             if model == "ranker":
@@ -682,7 +689,9 @@ def tune(df: pd.DataFrame, cols: List[str], *, n_trials: int = 30,
         direction="maximize",
         sampler=optuna.samplers.TPESampler(seed=seed),
     )
+    TB.enqueue(study, warm)
     study.optimize(_trial_objective, n_trials=n_trials, show_progress_bar=False)
+    warm_info = TB.warm_result(study.trials, warm, study.best_trial.number)
 
     best = {**FIXED, **study.best_params, "subsample_freq": 1}
     # 木の本数は探索中ずっと固定なので、そのまま採用する
@@ -720,6 +729,9 @@ def tune(df: pd.DataFrame, cols: List[str], *, n_trials: int = 30,
                "fold_cap_spread_pt": round(_composition_spread(
                    [v for _, v in folds], _cap_bands(df)) * 100, 3),
                "n_trials": n_trials,
+               # 前回の最良から始めたか（tune_budget。warm のときだけ。前回の最良のその週の値と、最良がそのままだったか）
+               "warm_start": warm is not None,
+               **warm_info,
                # 分割ごとの検証窓と件数（前進分割では窓の期間がそのまま結果の読み方になる）
                "fold_windows": fold_windows(folds)}
     if verbose:
@@ -730,6 +742,10 @@ def tune(df: pd.DataFrame, cols: List[str], *, n_trials: int = 30,
               f"PR-AUC {at.get('mean_pr_auc', study.best_value):.4f} (±{at.get('score_std', 0):.4f}) "
               f"/ ROC-AUC {at.get('roc_auc', float('nan')):.4f} "
               f"(±{at.get('roc_std', 0):.4f}) / 木 {best['n_estimators']}本")
+        if warm is not None:
+            print(f"  [tune] 前回の最良をこの週のデータで測った値 {warm_info.get('warm_value')} / "
+                  + ("最良は前回の最良のまま" if warm_info.get("best_is_warm") else
+                     f"最良は試行{study.best_trial.number}（前回の最良より良い）"))
         print(f"  [tune] 分割ごと PR-AUC : {pr_txt}")
         print(f"  [tune] 分割ごと ROC-AUC: {roc_txt}")
         rates = [v["label"].mean() for _, v in folds]

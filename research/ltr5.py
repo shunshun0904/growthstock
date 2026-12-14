@@ -372,7 +372,7 @@ def search_folds(sub: pd.DataFrame, cal, n_splits: int = TUNE_SPLITS, seed: int 
 
 
 def tune(sub: pd.DataFrame, cols_w: Sequence[str], folds, n_trials: int = TUNE_TRIALS,
-         seed: int = TUNE_SEED, n_grades: int = N_GRADES) -> Dict:
+         seed: int = TUNE_SEED, n_grades: int = N_GRADES, warm: Optional[Dict] = None) -> Dict:
     """
     木の形を探索する（実験117 の W5 = 実験114 の tune_l と同じ: 探索空間 ltr.search_space、各試行で分割ごとに学習→検証の組の
     中の NDCG@5、その平均を最大にする。TPE の種・探索中の当てはめの種はどれも seed）。段階（学ぶ並びと NDCG の利得）は
@@ -380,8 +380,11 @@ def tune(sub: pd.DataFrame, cols_w: Sequence[str], folds, n_trials: int = TUNE_T
 
     返すもの: params（ltr5_params.json の params にそのまま入る形）・_cv（目的・分割・試行数・最良の試行・分割ごとの値・
     探索に使った行と期間・分）・_trials。
+
+    warm（前回の最良。tune_budget.plan）を渡すと、1試行目にそれを測ってから残りを探す（週次の 30試行の週）。
     """
     import optuna
+    import tune_budget as TB
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     cols_w = list(cols_w)
@@ -401,6 +404,7 @@ def tune(sub: pd.DataFrame, cols_w: Sequence[str], folds, n_trials: int = TUNE_T
         return float(np.mean(nd))
 
     study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=seed))
+    TB.enqueue(study, warm)
     study.optimize(objective, n_trials=n_trials, show_progress_bar=False)
     best = {"boosting_type": "gbdt", "n_estimators": tuning.SEARCH_N_ESTIMATORS, "subsample_freq": 1,
             "n_jobs": -1, "verbose": -1, **study.best_params}
@@ -409,6 +413,7 @@ def tune(sub: pd.DataFrame, cols_w: Sequence[str], folds, n_trials: int = TUNE_T
             "_cv": {"objective": tune_objective(n_grades), "n_grades": int(n_grades),
                     "scheme": f"month_purged{PURGE}", "n_splits": len(folds),
                     "n_trials": int(n_trials), "seed": int(seed), "best_trial": int(study.best_trial.number),
+                    "warm_start": warm is not None, **TB.warm_result(study.trials, warm, study.best_trial.number),
                     "ndcg": round(float(study.best_value), 4),
                     "ndcg_folds": study.best_trial.user_attrs.get("ndcg_folds"),
                     "n_rows": int(len(sub)), "n_days": int(d.nunique()),

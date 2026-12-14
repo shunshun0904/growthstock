@@ -275,7 +275,7 @@ def search_rows(ds: pd.DataFrame, cutoff) -> pd.DataFrame:
 
 
 def tune(sub: pd.DataFrame, cols: Sequence[str], n_trials: int = TUNE_TRIALS, n_splits: int = TUNE_SPLITS,
-         seed: int = TUNE_SEED) -> Dict:
+         seed: int = TUNE_SEED, warm: Optional[Dict] = None) -> Dict:
     """
     木の形を探索する（実験114 の tune_l と同じ: 分割は tuning.cv_folds の本番の分割（年×時価総額帯で層別・日付単位。
     同じ日の候補は必ず同じ分割）、各試行で分割ごとに学習→検証の日付内 NDCG@5、その平均を最大にする。TPE の種・分割の種・
@@ -283,8 +283,11 @@ def tune(sub: pd.DataFrame, cols: Sequence[str], n_trials: int = TUNE_TRIALS, n_
 
     返すもの: params（ltr_params.json の params にそのまま入る形）・_cv（目的・分割・試行数・最良の試行・分割ごとの値・
     探索に使った行と期間・分）・_trials（試行ごとの値。確かめ用）。
+
+    warm（前回の最良。tune_budget.plan）を渡すと、1試行目にそれを測ってから残りを探す（週次の 30試行の週）。
     """
     import optuna
+    import tune_budget as TB
     from train_model import EMBARGO_DAYS
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -305,6 +308,7 @@ def tune(sub: pd.DataFrame, cols: Sequence[str], n_trials: int = TUNE_TRIALS, n_
         return float(np.mean(nd))
 
     study = optuna.create_study(direction="maximize", sampler=optuna.samplers.TPESampler(seed=seed))
+    TB.enqueue(study, warm)
     study.optimize(objective, n_trials=n_trials, show_progress_bar=False)
     best = {"boosting_type": "gbdt", "n_estimators": tuning.SEARCH_N_ESTIMATORS, "subsample_freq": 1,
             "n_jobs": -1, "verbose": -1, **study.best_params}
@@ -312,6 +316,7 @@ def tune(sub: pd.DataFrame, cols: Sequence[str], n_trials: int = TUNE_TRIALS, n_
     return {"params": best,
             "_cv": {"objective": TUNE_OBJECTIVE, "scheme": tuning.PRODUCTION_CV, "n_splits": len(folds),
                     "n_trials": int(n_trials), "seed": int(seed), "best_trial": int(study.best_trial.number),
+                    "warm_start": warm is not None, **TB.warm_result(study.trials, warm, study.best_trial.number),
                     "ndcg": round(float(study.best_value), 4),
                     "ndcg_folds": study.best_trial.user_attrs.get("ndcg_folds"),
                     "n_rows": int(len(sub)), "n_days": int(d.nunique()),

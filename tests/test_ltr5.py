@@ -26,6 +26,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -576,6 +577,49 @@ class TestAttach(unittest.TestCase):
         self.assertTrue(all(v["r15"] is False for v in c))
 
 
+class TestWeeklyTrialBudget(unittest.TestCase):
+    """回数を渡さない週次の探索（tune_budget。運用者の依頼 2026-12-14）: 初回は 100試行、同じ列の次の週は前回の最良から 30試行。"""
+
+    def test_full_then_warm(self):
+        import tune_budget as TB
+        import tune_ltr5
+
+        bars, days = market(n_codes=10, seed=5)
+        cand = candidates(days, n_codes=10, rate=0.35, seed=6)
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = os.path.join(tmp, "data")
+            os.makedirs(data_dir)
+            ds_path = os.path.join(data_dir, "dataset.parquet")
+            cand.to_parquet(ds_path, index=False)
+            pp = os.path.join(tmp, "ltr5_params.json")
+            args = ["--data-dir", data_dir, "--dataset", ds_path, "--out", pp]
+            orig_cols, orig_load = F.columns, ltr5.LT.load_bars
+            try:
+                F.columns = lambda preset=None: list(FEATS)
+                ltr5.LT.load_bars = lambda data_dir, start=None, extra=(): bars
+                with mock.patch.object(TB, "FULL_TRIALS", 2), mock.patch.object(TB, "WARM_TRIALS", 2), \
+                        mock.patch.dict(os.environ, {"TUNE_FULL": ""}):
+                    self.assertEqual(tune_ltr5.main(args), 0)
+                    with open(pp, encoding="utf-8") as fh:
+                        first = json.load(fh)
+                    self.assertEqual((first["_cv"]["n_trials"], first["_cv"]["trial_mode"]), (2, "full"))
+                    self.assertEqual(tune_ltr5.main(args), 0)
+                    with open(pp, encoding="utf-8") as fh:
+                        second = json.load(fh)
+                    self.assertEqual((second["_cv"]["n_trials"], second["_cv"]["trial_mode"]), (2, "warm"))
+                    self.assertAlmostEqual(second["_cv"]["warm_value"], first["_cv"]["ndcg"], places=4)
+                    self.assertGreaterEqual(second["_cv"]["ndcg"], first["_cv"]["ndcg"])
+                    # 利得の段階を変えた記録（目的が違う）なら 100試行に戻る
+                    second["_cv"]["n_grades"] = 5
+                    with open(pp, "w", encoding="utf-8") as fh:
+                        json.dump(second, fh)
+                    p = tune_ltr5.plan_for(second, list(FEATS) + list(ltr5.MOVE_COLS))
+                    self.assertEqual(p.mode, "full")
+                    self.assertIn("段階", p.reason)
+            finally:
+                F.columns, ltr5.LT.load_bars = orig_cols, orig_load
+
+
 class TestWorkflow(unittest.TestCase):
     """日曜の再学習（retrain-weekly.yml）に直近5営業日の組のランキング学習の探索と学習が入っている（§82-6）。"""
 
@@ -598,7 +642,8 @@ class TestWorkflow(unittest.TestCase):
         tune = self.step("Tune 5-day ranking model")
         self.assertEqual(tune["if"], "inputs.tune == 'yes' && steps.scope.outputs.ltr5 == 'yes'")
         self.assertIs(tune["continue-on-error"], True)
-        self.assertEqual(tune["timeout-minutes"], 60)
+        self.assertEqual(tune["timeout-minutes"], 160)           # 2026-12-19 の 100試行の週に合わせて 60 -> 160分
+        self.assertIn("205 * 60", tune["run"])                    # 探索の上限 160分 + 学習・上げ・コミット 45分
         self.assertIn("python3 research/tune_ltr5.py", tune["run"])
         self.assertEqual(tune["env"]["JOB_START"], "${{ steps.start.outputs.t }}")
         train = self.step("Train 5-day ranking model")

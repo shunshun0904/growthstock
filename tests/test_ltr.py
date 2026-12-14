@@ -18,6 +18,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -326,6 +327,61 @@ class TestTrainScript(unittest.TestCase):
             finally:
                 F.columns, ltr.LT.load_bars = orig_cols, orig_load
 
+    def test_weekly_trial_budget(self):
+        """
+        回数を渡さない週次の探索（tune_budget。運用者の依頼 2026-12-14）: 前の記録が無ければ 100試行（ここでは 2 に縮める）、
+        同じ列の次の週は前回の最良を1試行目に測って 30試行（ここでは 2）、TUNE_FULL=1 なら 100試行。記録に回数と理由が残る。
+        """
+        import tune_budget as TB
+        import tune_ltr
+
+        df = synth(per_day=6)
+        cols = FEATS
+        days = pd.bdate_range("2018-03-01", "2023-08-31")
+        rng = np.random.default_rng(6)
+        bars = []
+        for j in range(6):
+            c = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, len(days))))
+            bars.append(pd.DataFrame({"Code": f"{1000 + j}", "Date": days, "AdjO": c, "AdjH": c * 1.01,
+                                      "AdjL": c * 0.99, "AdjC": c}))
+        bars = pd.concat(bars, ignore_index=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = os.path.join(tmp, "data")
+            os.makedirs(data_dir)
+            ds_path = os.path.join(data_dir, "dataset.parquet")
+            df.drop(columns=[ltr.R20, E.R20, E.RET, E.HIT]).to_parquet(ds_path, index=False)
+            pp = os.path.join(tmp, "ltr_params.json")
+            args = ["--data-dir", data_dir, "--dataset", ds_path, "--out", pp]
+            orig_cols, orig_load = F.columns, ltr.LT.load_bars
+            try:
+                F.columns = lambda preset=None: list(cols)
+                ltr.LT.load_bars = lambda data_dir, start=None, extra=(): bars
+                with mock.patch.object(TB, "FULL_TRIALS", 2), mock.patch.object(TB, "WARM_TRIALS", 2), \
+                        mock.patch.dict(os.environ, {"TUNE_FULL": ""}):
+                    self.assertEqual(tune_ltr.main(args), 0)
+                    with open(pp, encoding="utf-8") as fh:
+                        first = json.load(fh)
+                    self.assertEqual((first["_cv"]["n_trials"], first["_cv"]["trial_mode"]), (2, "full"))
+                    self.assertIn("初回", first["_cv"]["trial_reason"])
+                    self.assertFalse(first["_cv"]["warm_start"])
+                    self.assertEqual(tune_ltr.main(args), 0)
+                    with open(pp, encoding="utf-8") as fh:
+                        second = json.load(fh)
+                    self.assertEqual((second["_cv"]["n_trials"], second["_cv"]["trial_mode"]), (2, "warm"))
+                    self.assertTrue(second["_cv"]["warm_start"])
+                    self.assertIsNotNone(second["_cv"]["warm_value"])
+                    # 同じデータ・同じ種なので、前回の最良を測った値は前回の最良の値と同じ
+                    self.assertAlmostEqual(second["_cv"]["warm_value"], first["_cv"]["ndcg"], places=4)
+                    self.assertGreaterEqual(second["_cv"]["ndcg"], first["_cv"]["ndcg"])
+                    with mock.patch.dict(os.environ, {"TUNE_FULL": "1"}):
+                        self.assertEqual(tune_ltr.main(args), 0)
+                    with open(pp, encoding="utf-8") as fh:
+                        third = json.load(fh)
+                    self.assertEqual(third["_cv"]["trial_mode"], "full")
+                    self.assertIn("手で", third["_cv"]["trial_reason"])
+            finally:
+                F.columns, ltr.LT.load_bars = orig_cols, orig_load
+
     def test_source_note(self):
         import tune_ltr
 
@@ -357,11 +413,13 @@ class TestWeeklyWorkflow(unittest.TestCase):
         st = self.step("Tune ranking model")
         self.assertEqual(st["if"], "inputs.tune == 'yes' && steps.scope.outputs.ltr == 'yes'")
         self.assertIs(st["continue-on-error"], True)
-        self.assertEqual(st["timeout-minutes"], 45)
+        # 2026-12-19 の 100試行の週（research/tune_budget.py）に合わせて、探索の上限 45 -> 100分・ジョブ 330 -> 355分
+        self.assertEqual(st["timeout-minutes"], 100)
         self.assertIn("python3 research/tune_ltr.py", st["run"])
-        # ジョブの上限（330分）までの残りを、ジョブの最初のステップで控えた時刻から測る
-        self.assertEqual(self.wf["jobs"]["retrain"]["timeout-minutes"], 330)
-        self.assertIn("330 * 60", st["run"])
+        # ジョブの上限（355分）までの残りを、ジョブの最初のステップで控えた時刻から測る
+        self.assertEqual(self.wf["jobs"]["retrain"]["timeout-minutes"], 355)
+        self.assertIn("355 * 60", st["run"])
+        self.assertIn("145 * 60", st["run"])                 # 探索の上限 100分 + 学習・上げ・コミット 45分
         self.assertEqual(self.names[0], "Start time")
         self.assertEqual(self.step("Start time")["id"], "start")
         self.assertEqual(st["env"]["JOB_START"], "${{ steps.start.outputs.t }}")
