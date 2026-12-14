@@ -466,3 +466,21 @@ Claude の作業環境からは公式ドキュメントに到達できない（e
 
 `/bulk`、`/content/drive`、`/derivatives/futures`、`/derivatives/options`、`/equities/ownership`、`/equities/shareholders`、`/equities/trades`、`/examples`、`/fins/announcement`、`/fins/consensus`、`/fins/disclosure`、`/fins/forecast`、`/fins/fs_details`、`/fins/statements`、`/go/pkg/mod`、`/indices/prices`、`/indices/topix`、`/kaggle/input`、`/listed/info`、`/markets/ownership`、`/markets/short-selling`、`/markets/short_selling`、`/markets/short_selling_positions`、`/markets/trades-spec`、`/markets/trades_spec`、`/markets/trading_calendar`、`/markets/weekly_margin_interest`、`/prices/daily_quotes`、`/prices/prices_am`、`/token/auth_refresh`、`/token/auth_user`
 
+
+## 信用残（`/markets/margin-interest`）の日次化と金額の列（2026-12-14 に確かめた）
+
+運用者の問い（2026-12-14）「今の特徴量に信用評価損益率に類するものはありますか？」に答えるため、保管した一括ファイル
+（`jq-archive` の `markets_margin-interest__historical__201202-202611.tar`）で確かめた。銘柄ごとの値は書かない。
+
+- **今の420列に、信用評価損益率（信用の買い方の含み損益）に当たる列は無い。** 信用残の量の列（`credit_ratio`・
+  `alert_longoutratio`・`alert_shrtoutratio`・`alert_slratio`・`alert_days`）だけ
+- **2026-09-25 の分から日次**（公表は翌営業日で、`PubDate` が付く）。2026-09-18 の分までは週次（金曜）で、`PubDate` は空
+- **金額の列**（`ShrtVal`・`LongVal`・`ShrtNegVal`・`LongNegVal`・`ShrtStdVal`・`LongStdVal`）も 2026-09-25 の分から（それ以降は全行。
+  それより前の週次の行には無い）
+- **金額は、その日の時価ではなく建てた時の金額とみられる**（データからの見立て。公式の仕様のページはこの環境から開けない）:
+  2026-09〜11 で `LongVal ÷ LongVol` が同じ日の終値（未調整）と ±0.5% 以内で合う行は 5.5%（±2% 以内で 18.7%）。買い残の株数が
+  前の日と同じで終値が動いた日の 32.3% で、金額が1円も動かない（時価なら必ず動く）
+- **今の取り込みは株数（`LongVol`・`ShrtVol`）だけを残し、金額の列は捨てている**（data-raw の `margin_*.parquet`）
+- 使うなら、銘柄ごとの信用評価損益率 = 終値 × 買い残の株数 ÷ 買い残の金額 − 1（2026-09-25 の分から）。それより前は、週次の株数の
+  増減と株価から買い方の平均の取得単価を推定する形になる（推定は 2026-09-25 以降の本物と突き合わせて確かめられる）。
+  運用者の選択（2026-12-14）「今は何もしない」で、特徴量は作らず、取り込みも変えていない
