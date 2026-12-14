@@ -107,6 +107,9 @@ PUBLISH_LAG_DAYS = {
     "fins": 1,
     "master_hist": 1,
     "margin": 10,   # 営業日3日ぶんの公表ラグ＋連休ぶんの余裕
+    # 日次の信用残（jq_bulk.DAILY_KINDS の margindaily）。基準日の翌営業日に公表（実測: 基準日から1〜4暦日）。
+    # 年末年始の連休でも0件のまま取得済みにしないよう余裕を持つ
+    "margindaily": 7,
 }
 DEFAULT_PUBLISH_LAG_DAYS = 1
 
@@ -226,6 +229,8 @@ ROW_KEYS: Dict[str, Optional[List[str]]] = {
     "mjrshld": ["DocId", "SubDate"],
     "xhold": ["DocId", "SubDate"],
     "shortsale": None,
+    # 日次の信用残。(Date, Code) で一意（2026-09-25〜11-30 の 187,096行で重なり 0。保管の一括ファイルで確かめた）
+    "margindaily": ["Date", "Code"],
 }
 
 

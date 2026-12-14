@@ -27,7 +27,7 @@ import datetime as dt
 import glob
 import os
 import sys
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -67,8 +67,12 @@ def stored_rows(data_dir: str, kind: str, date_col: str, day: dt.date) -> int:
     return distinct_rows(got)
 
 
-def pick_days(days: List[dt.date], n: int, seed: int, today: dt.date) -> List[dt.date]:
+def pick_days(days: List[dt.date], n: int, seed: int, today: dt.date,
+              start: Optional[dt.date] = None) -> List[dt.date]:
+    """start（jq_bulk.KIND_FROM。取り込みが問い合わせ始める日）より前の日は選ばない（保存していないのが正しい日）。"""
     lo = today - dt.timedelta(days=730)
+    if start is not None:
+        lo = max(lo, start)
     hi = today - dt.timedelta(days=RECENT_DAYS)
     pool = [d for d in days if lo <= d <= hi]
     if not pool:
@@ -100,7 +104,7 @@ def main(argv=None) -> int:
     for kind in kinds:
         path, param, col = KINDS[kind]
         n_days = 2 if kind == "bars" else args.days
-        for day in pick_days(days, n_days, seed + len(kind), today):
+        for day in pick_days(days, n_days, seed + len(kind), today, J.KIND_FROM.get(kind)):
             try:
                 rows = client.get_paginated(path, {param: day.isoformat()})
             except J.JQuantsError as exc:

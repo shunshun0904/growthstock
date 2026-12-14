@@ -146,7 +146,17 @@ DAILY_KINDS = {
     # research/probe_shortsale.py）。同じ日・同じ銘柄に報告者が何人もいるので、
     # 行のキーは data_store.ROW_KEYS で全列にしてある
     "shortsale":   ("/markets/short-sale-report", "DiscDate", "空売り残高報告"),
+    # 信用取引残高の日次（金額つき）。J-Quants の信用残は 2026-09-25 の分から日次になり、金額の列（ShrtVal・LongVal・
+    # ShrtNegVal・LongNegVal・ShrtStdVal・LongStdVal）と公表日（PubDate。基準日の翌営業日）が付いた（それまでは週次で
+    # 株数だけ。docs/DATA_FIELDS.md「信用残の日次化と金額の列」）。週次の信用残（margin。信用倍率などが読む）は今のまま
+    # 残し、これは**保存だけ**（運用者の選択 2026-12-14「保存だけ増やす（推奨）」。特徴量には使わない）。
+    # ?date= は基準日（Date）で引く。名前に "margin_" を付けない（margin_*.parquet を読む所に混ざらないように）
+    "margindaily": ("/markets/margin-interest", "Date", "信用取引残高（日次・金額つき）"),
 }
+
+#: 問い合わせる最初の日がある種別（それより前の日は叩かない）。margindaily は日次になった 2026-09-25 の分から
+#: （それより前は週次で、金曜の分は margin に株数だけ保存済み。全期間を1日ずつ叩くと初回だけで約2,400回になる）
+KIND_FROM = {"margindaily": dt.date(2026, 9, 25)}
 
 #: 日付の引数名が date でない種別。書いていない種別は date
 DAY_PARAM = {
@@ -841,6 +851,9 @@ def _run_incremental(client: JQuantsClient, days: List[dt.date],
             # 信用残は週次公表。週の最終営業日だけを候補にする
             # （fetch_margin と同じ関数を呼ぶ。二重に持つとずれる）
             cand = margin_candidates(days)
+        elif name in KIND_FROM:
+            # 最初の日より前は問い合わせない（KIND_FROM）
+            cand = [d for d in days if d >= KIND_FROM[name]]
         else:
             cand = days
 

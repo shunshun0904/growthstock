@@ -367,10 +367,19 @@ class TestNewKinds(unittest.TestCase):
     2回起こしているので、固定しておく（FIN_COLS / MASTER_COLS）。
     """
 
-    def test_足した種別が8本ある(self):
-        # 2026-09-22 の7本 + 2026-09-24 の空売り残高報告
-        self.assertEqual(len(jq_bulk.DAILY_KINDS), 8)
+    def test_足した種別が9本ある(self):
+        # 2026-09-22 の7本 + 2026-09-24 の空売り残高報告 + 2026-12-14 の日次の信用残（保存だけ）
+        self.assertEqual(len(jq_bulk.DAILY_KINDS), 9)
         self.assertEqual(len(jq_bulk.BULK_KINDS), 1)
+
+    def test_日次の信用残は週次の信用残と別の名前で9月25日から(self):
+        # 週次の信用残（margin。信用倍率などが読む）はそのまま。日次は margindaily に保存だけ（運用者の選択 2026-12-14）
+        path, date_col, ja = jq_bulk.DAILY_KINDS["margindaily"]
+        self.assertEqual((path, date_col), ("/markets/margin-interest", "Date"))
+        self.assertEqual(jq_bulk.KIND_FROM["margindaily"], dt.date(2026, 9, 25))
+        # margin_*.parquet を読む所（build_dataset.load_parts など）に混ざらない名前
+        self.assertFalse("margindaily_2026.parquet".startswith("margin_"))
+        self.assertEqual(jq_bulk.MARGIN_COLS, ["Date", "Code", "LongVol", "ShrtVol"])   # 週次は今のまま
 
     def test_空売り残高報告は公表日で引いて公表日で記録する(self):
         # ?date= は HTTP 400（実測）。disc_date で引く
@@ -446,6 +455,64 @@ class TestShortSaleIngestion(unittest.TestCase):
                          ["2026-09-14", "2026-09-15", "2026-09-16", "2026-09-17", "2026-09-18"])
         self.assertEqual(len(got), 10)
         self.assertEqual(sorted(got["SSName"].unique()), ["A", "B"])
+
+
+class TestMarginDailyIngestion(unittest.TestCase):
+    """
+    日次の信用残（margindaily。2026-09-25 の分から日次・金額つき）を差分取得の経路に通す。
+    9/25 より前の日は問い合わせない・金額の列を落とさない・週次の信用残（margin）のファイルは作らない・
+    学習データの読み込み（margin_*.parquet）に混ざらない。
+    """
+
+    class FakeClient:
+        def __init__(self):
+            self.asked = []
+
+        def get_paginated(self, path, params):
+            self.asked.append((path, dict(params)))
+            if path == "/markets/calendar":
+                return rows_2026_09()
+            day = params.get("date")
+            if path != "/markets/margin-interest" or day is None:
+                raise AssertionError(f"想定外の問い合わせ: {path} {params}")
+            return [{"PubDate": "2026-10-01", "Date": day, "Code": c, "IssType": "2",
+                     "ShrtVol": 100.0, "LongVol": 300.0, "ShrtNegVol": 0.0, "LongNegVol": 10.0,
+                     "ShrtStdVol": 100.0, "LongStdVol": 290.0, "ShrtVal": 1000.0, "LongVal": "-",
+                     "ShrtNegVal": 0.0, "LongNegVal": 100.0, "ShrtStdVal": 1000.0, "LongStdVal": 2900.0}
+                    for c in ("99990", "99980")]
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_9月25日からの日次を金額の列ごと保存する(self):
+        import build_dataset
+        c = self.FakeClient()
+        orig = (jq_bulk.JQuantsClient, jq_bulk.resolve_api_key)
+        jq_bulk.JQuantsClient = lambda *a, **k: c
+        jq_bulk.resolve_api_key = lambda: "x"
+        try:
+            rc = jq_bulk.main(["--incremental", "--what", "margindaily", "--from", "2026-09-14",
+                               "--to", "2026-09-30", "--out-dir", self.dir])
+        finally:
+            jq_bulk.JQuantsClient, jq_bulk.resolve_api_key = orig
+        self.assertEqual(rc, 0)
+        asked = sorted({p["date"] for path, p in c.asked if path == "/markets/margin-interest"})
+        # 9/14〜18・24 は問い合わせない（日次になる前）。9/25 からの営業日だけ
+        self.assertEqual(asked, ["2026-09-25", "2026-09-28", "2026-09-29", "2026-09-30"])
+        got = pd.read_parquet(os.path.join(self.dir, "margindaily_2026.parquet"))
+        self.assertEqual(len(got), 8)                                     # 4日 × 2銘柄
+        for col in ("PubDate", "IssType", "LongVal", "ShrtVal", "LongNegVal", "LongStdVal", "ShrtStdVol"):
+            self.assertIn(col, got.columns)
+        self.assertEqual(int(got["LongVal"].isna().sum()), 8)             # 欠測記号 '-' は欠測に
+        self.assertEqual(str(got["ShrtVal"].dtype), "float64")
+        self.assertEqual(sorted(got["Code"].unique()), ["99980", "99990"])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "margin_2026.parquet")))
+        # 週次の信用残を読む所（margin_*.parquet）には混ざらない
+        with self.assertRaises(SystemExit):
+            build_dataset.load_parts("margin", self.dir)
 
 
 class TestSanitize(unittest.TestCase):

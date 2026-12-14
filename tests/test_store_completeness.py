@@ -90,6 +90,16 @@ class StoreCompleteness(unittest.TestCase):
         picked = C.pick_days(days, 50, 0, today)
         self.assertTrue(all((today - d).days >= C.RECENT_DAYS for d in picked))
 
+    def test_days_before_the_kind_starts_are_not_picked(self):
+        """日次の信用残（margindaily）は 2026-09-25 から取り込む。それより前の日は選ばない（保存していないのが正しい）。"""
+        today = dt.date(2026, 12, 14)
+        days = [today - dt.timedelta(days=i) for i in range(0, 400)]
+        start = C.J.KIND_FROM["margindaily"]
+        picked = C.pick_days(days, 50, 0, today, start)
+        self.assertTrue(picked)
+        self.assertTrue(all(d >= start for d in picked))
+        self.assertTrue(any(d < start for d in C.pick_days(days, 50, 0, today)))   # 始まりを渡さなければ前の日も選ぶ
+
     def test_identical_rows_count_once(self):
         df = pd.DataFrame({"a": [1, 1, 2], "b": ["x", "x", "y"]})
         self.assertEqual(C.distinct_rows(df), 2)
