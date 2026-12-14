@@ -14,10 +14,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'bulk = 一括ファイルを保管 / api = 一括ファイルの無い種別を平日ごとに保管 / verify = 保管したものを全部落として照合 / probe = 一括ファイルより前が API にあるかを数える（保存しない）'
+        description: 'bulk = 一括ファイルを保管 / api = 一括ファイルの無い種別を平日ごとに保管 / verify = 保管したものを全部落として照合 / probe = 一括ファイルより前が API にあるかを数える（保存しない） / probe-td = 適時開示（TDnet）と日経225オプションが引けるか・量を数える（保存しない。research/probe_td.py）'
         required: true
         type: choice
-        options: ['bulk', 'api', 'verify', 'probe']
+        options: ['bulk', 'api', 'verify', 'probe', 'probe-td']
         default: 'bulk'
       dry_run:
         description: 'yes = 何を保管するかを数えるだけ（bulk・api のとき）'
@@ -87,7 +87,12 @@ jobs:
           TARGET: ${{ inputs.verify_target }}
           MAXMIN: ${{ inputs.max_minutes }}
         run: |
-          [[ "$MODE" =~ ^(bulk|api|verify|probe)$ ]] || { echo "mode が不正: $MODE"; exit 1; }
+          [[ "$MODE" =~ ^(bulk|api|verify|probe|probe-td)$ ]] || { echo "mode が不正: $MODE"; exit 1; }
+          if [ "$MODE" = "probe-td" ]; then
+            python3 -u research/probe_td.py --workdir "$RUNNER_TEMP/probe_td" \
+              --summary-json "$RUNNER_TEMP/probe_td_summary.json" 2>&1 | tee "$RUNNER_TEMP/jq_archive.log"
+            exit "${PIPESTATUS[0]}"
+          fi
           [[ "$TARGET" =~ ^(bulk|api)$ ]] || { echo "verify_target が不正: $TARGET"; exit 1; }
           [[ "$MAXMIN" =~ ^[0-9]{1,3}$ ]] || { echo "max_minutes が不正: $MAXMIN"; exit 1; }
           ARGS=("$MODE" --max-minutes "$MAXMIN" --workdir "$RUNNER_TEMP/jq_archive"
