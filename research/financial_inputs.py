@@ -68,7 +68,9 @@ def yields(data_dir, refresh=True):
     out['Date'] = pd.to_datetime(out.Date)
     return out
 
-def calculate(keys, prices, fins, market, rates):
+def calculate(keys, prices, fins, market, rates, split_units=False, days=None):
+    """split_units: 決算の株数の単位を決算ごとに決めて（split_units）、分割をまたぐ行だけ候補日の単位に直す
+    （build_dataset.SPLIT_UNITS。prices に AdjFactor が要る）。days は営業日（split_units.business_days）。"""
     keys = keys.reset_index(drop=True).copy()
     keys['Date'] = pd.to_datetime(keys.Date)
     keys['Code'] = keys.Code.astype(str)
@@ -77,7 +79,7 @@ def calculate(keys, prices, fins, market, rates):
     market = market.copy(); market['Date'] = pd.to_datetime(market.Date)
     rates = rates.copy(); rates['Date'] = pd.to_datetime(rates.Date)
     parts = [keys, V.beta(keys, prices, market, rates), V.riskfree(keys.Date, rates),
-             V.financial_inputs(keys, fins, prices)]
+             V.financial_inputs(keys, fins, prices, split_units=split_units, days=days)]
     out = V.valuations(pd.concat(parts, axis=1))
     for method in ['ri', 'ddm']:
         out['missing_tv_' + method] = out['tv_' + method + '_mean_rel'].isna().astype(float)

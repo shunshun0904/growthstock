@@ -10,6 +10,8 @@ import warnings
 import numpy as np
 import pandas as pd
 
+import split_units as SU
+
 ERP = (.03, .04, .05, .06, .07)
 HORIZONS = (5, 10)
 PAYOUTS = (.25, .5, .75)
@@ -79,7 +81,7 @@ def beta(keys, prices, market, yields, window=504, min_obs=252):
     return out
 
 
-def financial_inputs(keys, fins, prices):
+def financial_inputs(keys, fins, prices, split_units=False, days=None):
     """Build historical financial state from versions disclosed BEFORE candidate day.
 
     TTM income = current cumulative + previous FY - previous same quarter;
@@ -92,6 +94,13 @@ def financial_inputs(keys, fins, prices):
     """
     keys = keys[["Code", "Date", "close_raw"]].reset_index(drop=True)
     f = fins.copy()
+    if split_units:
+        # Share-count units are decided per disclosure (split_units): restated to the disclosure date or kept at
+        # the period end. Only rows with a split between the period-end cutoff and the candidate day change.
+        splits = SU.Splits(prices)
+        f = f.reset_index(drop=True)
+        f = pd.concat([f, SU.disclosure_units(f, splits, SU.business_days(()) if days is None else days)], axis=1)
+        u_keys = splits.index(keys.Code, keys.Date)
     for c in ("DiscDate", "CurFYSt", "CurPerEn"):
         f[c] = pd.to_datetime(f[c], errors="coerce")
     f = f[f.CurPerType.isin(["1Q", "2Q", "3Q", "FY"]) &
@@ -124,7 +133,12 @@ def financial_inputs(keys, fins, prices):
             snap = snap[snap._scope.eq(latest._scope)]
             # An unknown treasury-share count is not a known zero.
             shares = latest.ShOutFY - latest.TrShFY
-            shares *= factor(latest.CurPerEn) / factor(row.Date)
+            ratio = factor(latest.CurPerEn) / factor(row.Date)
+            if (split_units and np.isfinite(ratio) and np.isfinite(latest._u_pe)
+                    and np.isfinite(u_keys[i]) and latest._u_pe != u_keys[i]):
+                shares = float(SU.convert([shares], [latest._u_sh], [u_keys[i]], per_share=False)[0])
+            else:
+                shares *= ratio
             if not np.isfinite(shares) or shares <= 0 or row.close_raw <= 0:
                 continue
             fy = snap[snap.CurPerType.eq("FY") & (snap.CurPerEn - snap.CurFYSt).dt.days.between(350, 380)]

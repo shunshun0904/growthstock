@@ -39,6 +39,7 @@ import features  # noqa: E402
 import label_specs as LS  # noqa: E402
 import extra_features  # noqa: E402
 import jquants_data_fetcher as JF  # noqa: E402
+import split_units as SU  # noqa: E402
 import technicals as TX  # noqa: E402
 import trading_calendar  # noqa: E402
 
@@ -349,6 +350,12 @@ SPLIT_CODE_GAP_DAYS = _sweep_override("SPLIT_CODE_GAP_DAYS", 120, int)
 #: 「学習を本番の遅れに合わせる」「固定で約4か月遅らせる（推奨）」。docs/MODEL_ADOPTION_RULES.md §124）。
 #: 2026-12-19 の週次から8本とも420列（運用者の選択「12/19 の週次から入れる（推奨）」）
 EDINET_LAG_DAYS = _sweep_override("EDINET_LAG_DAYS", 125, int)
+#: 株式分割の前後で、決算の株数と1株あたりの値（1株利益・1株純資産・1株配当）を株価と同じ単位にそろえる（split_units）。
+#: 時価総額・利回り（益回り・純資産・配当・自前の PER/PBR）・4四半期の1株利益の和・前年同期比（1株利益の伸び・配当の伸び・
+#: 1株純資産と株数の前年比）・評価用の株数（tv_）が変わる。分割をまたがない行の値は変わらない（1ビットも）。
+#: 2026-12-14 の昔の学習期間の検証で、行の約1%が分割の比だけずれているのを見つけた（J-Quants の時価総額と比べて）。
+#: 運用者の選択「単位だけそろえる（推奨）」「前年比の列も含める（推奨）」。本番に入れるかは実験153 の結果を見て決める
+SPLIT_UNITS = _sweep_override("SPLIT_UNITS", False, _flag)
 #: ③ で見る規模区分の名前
 SCALECAT_SMALL1 = "TOPIX Small 1"
 SCALECAT_SMALL2 = "TOPIX Small 2"
@@ -2535,7 +2542,7 @@ def _sym_change(cur: pd.Series, prev: pd.Series) -> pd.Series:
     return out.where(cur.notna() & prev.notna())
 
 
-def add_book_ratios(df: pd.DataFrame, adj: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+def add_book_ratios(df: pd.DataFrame, adj: Optional[pd.DataFrame] = None, units: bool = False) -> pd.DataFrame:
     """
     四半期パネル（quarterize_panel の途中。Code / quarter / CurFYSt / DiscDate と、ROE・
     payout_ratio・sales_ttm・Eq・dps・BPS・shares_out・CashEq・CFO・CFI・CFF・DocType）に
@@ -2629,6 +2636,10 @@ def add_book_ratios(df: pd.DataFrame, adj: Optional[pd.DataFrame] = None) -> pd.
                           left_on="DiscDate", right_on="Date", by="Code", direction="backward")
         m = m.sort_values("_i")
         tmp["_adj"] = m["_adj"].fillna(1.0).to_numpy()
+    if units:
+        # SPLIT_UNITS: 分割をまたぐ組だけ、決算ごとの単位（split_units）で直して比べる。下で使う素の値を残す
+        tmp["_bps_raw"] = tmp["BPS"]
+        tmp["_sh_raw"] = tmp["shares_out"]
     tmp["shares_out"] = tmp["shares_out"] * tmp["_adj"]
     tmp["BPS"] = tmp["BPS"] / tmp["_adj"]
     by_cq = tmp.groupby(["Code", "quarter"], sort=False)
@@ -2642,27 +2653,74 @@ def add_book_ratios(df: pd.DataFrame, adj: Optional[pd.DataFrame] = None) -> pd.
         df[f"{dst}_yoy_sym"] = _sym_change(cur, prev_of(src, 1))
         df[f"{dst}_yoy_sym_p1"] = _sym_change(prev_of(src, 1), prev_of(src, 2))
     dps, dps_prev, dps_prev2 = col("dps"), prev_of("dps", 1), prev_of("dps", 2)
-    df["div_growth_sym"] = _sym_change(dps, dps_prev)
-    df["div_growth_sym_p1"] = _sym_change(dps_prev, dps_prev2)
-    df["div_up"] = np.where(dps.notna() & dps_prev.notna(), (dps > dps_prev).astype(float), np.nan)
+    dps_prev_cur, dps_prev2_prev = dps_prev, dps_prev2      # 1年前を今の決算の単位で・2年前を1年前の決算の単位で
+    if units:
+        # 間に分割があるときだけ、比べる相手の決算の単位に直す（無ければ値はそのまま）
+        ud0, ud1, ud2 = col("_u_dps"), prev_of("_u_dps", 1), prev_of("_u_dps", 2)
+        df["_dps_py"] = dps_prev
+        df["_u_dps_py"] = ud1
+        dps_prev_cur = pd.Series(SU.convert(dps_prev, ud1, ud0, per_share=True), index=df.index)
+        dps_prev2_prev = pd.Series(SU.convert(dps_prev2, ud2, ud1, per_share=True), index=df.index)
+    df["div_growth_sym"] = _sym_change(dps, dps_prev_cur)
+    df["div_growth_sym_p1"] = _sym_change(dps_prev, dps_prev2_prev)
+    df["div_up"] = np.where(dps.notna() & dps_prev_cur.notna(), (dps > dps_prev_cur).astype(float), np.nan)
 
     def pct_change(cur: pd.Series, prev: pd.Series) -> pd.Series:
         return (cur - prev) / prev.where(prev > 0) * 100.0
 
     # 今の値も調整後（tmp 側）で比べる
     bps = tmp["BPS"].reindex(df.index)
-    df["bps_yoy"] = clip_divergent(pct_change(bps, prev_of("BPS", 1)), -100.0, 300.0, "bps_yoy")
-    df["bps_yoy_p1"] = clip_divergent(pct_change(prev_of("BPS", 1), prev_of("BPS", 2)),
-                                      -100.0, 300.0, "bps_yoy_p1")
+    bps_yoy = pct_change(bps, prev_of("BPS", 1))
+    bps_yoy_p1 = pct_change(prev_of("BPS", 1), prev_of("BPS", 2))
     sh = tmp["shares_out"].reindex(df.index)
-    df["shares_yoy"] = clip_divergent(pct_change(sh, prev_of("shares_out", 1)), -50.0, 200.0, "shares_yoy")
-    df["shares_yoy_p1"] = clip_divergent(pct_change(prev_of("shares_out", 1), prev_of("shares_out", 2)),
-                                         -50.0, 200.0, "shares_yoy_p1")
+    shares_yoy = pct_change(sh, prev_of("shares_out", 1))
+    shares_yoy_p1 = pct_change(prev_of("shares_out", 1), prev_of("shares_out", 2))
+    if units:
+        # 開示日の倍率で直す今の作りがずれるのは、2つの決算の単位が違う組（分割の前後）と、2つの開示日の間に分割が
+        # ある組だけ。その組は、素の値を決算ごとの単位で直して比べ直す。ほかの組は今の値のまま
+        def redo(raw: str, unit: str, k0: int, per_share: bool):
+            cur = tmp[raw].reindex(df.index) if k0 == 0 else prev_of(raw, k0)
+            u_cur = col(unit) if k0 == 0 else prev_of(unit, k0)
+            dd_cur = col("_u_dd") if k0 == 0 else prev_of("_u_dd", k0)
+            prev, u_prev, dd_prev = prev_of(raw, k0 + 1), prev_of(unit, k0 + 1), prev_of("_u_dd", k0 + 1)
+            need = ((np.isfinite(u_cur) & np.isfinite(u_prev) & (u_cur != u_prev))
+                    | (np.isfinite(dd_cur) & np.isfinite(dd_prev) & (dd_cur != dd_prev))).to_numpy()
+            val = pct_change(cur, pd.Series(SU.convert(prev, u_prev, u_cur, per_share), index=df.index))
+            return need, val
+        for name, raw, unit, per_share in (("bps_yoy", "_bps_raw", "_u_bps", True),
+                                           ("shares_yoy", "_sh_raw", "_u_sh", False)):
+            for k0, suffix in ((0, ""), (1, "_p1")):
+                need, val = redo(raw, unit, k0, per_share)
+                if name == "bps_yoy":
+                    if k0 == 0:
+                        bps_yoy = bps_yoy.where(~need, val)
+                    else:
+                        bps_yoy_p1 = bps_yoy_p1.where(~need, val)
+                elif k0 == 0:
+                    shares_yoy = shares_yoy.where(~need, val)
+                else:
+                    shares_yoy_p1 = shares_yoy_p1.where(~need, val)
+    df["bps_yoy"] = clip_divergent(bps_yoy, -100.0, 300.0, "bps_yoy")
+    df["bps_yoy_p1"] = clip_divergent(bps_yoy_p1, -100.0, 300.0, "bps_yoy_p1")
+    df["shares_yoy"] = clip_divergent(shares_yoy, -50.0, 200.0, "shares_yoy")
+    df["shares_yoy_p1"] = clip_divergent(shares_yoy_p1, -50.0, 200.0, "shares_yoy_p1")
     return df
 
 
 #: 決算の期の番号（通期は4）。quarterize_panel と、出し直しの窓（PIT_FINS）で同じものを使う
 FIN_Q_MAP = {"1Q": 1, "2Q": 2, "3Q": 3, "4Q": 4, "FY": 4}
+
+
+#: SPLIT_UNITS のとき決算パネルに残す単位の列（行の日の単位への直しに使い、build の最後に落とす）
+SPLIT_UNIT_COLS = ("_u_sh", "_u_ps", "_u_bps", "_u_dps", "_c_post", "_u_post", "_dps_py", "_u_dps_py")
+_BDAYS_CACHE: Dict[str, np.ndarray] = {}
+
+
+def _business_days(data_dir: str) -> np.ndarray:
+    """営業日（split_units.business_days）。決算の出し直しで銘柄ごとに何度も呼ぶので、置き場ごとに1回だけ読む。"""
+    if data_dir not in _BDAYS_CACHE:
+        _BDAYS_CACHE[data_dir] = SU.business_days(trading_calendar.load(data_dir).days)
+    return _BDAYS_CACHE[data_dir]
 
 
 def actual_disclosures(fins: pd.DataFrame) -> pd.DataFrame:
@@ -2697,7 +2755,14 @@ def quarterize_panel(fins: pd.DataFrame, data_dir: str = DATA_DIR,
 
     scripts/jquants_data_fetcher.py の quarterize() と同じ考え方を
     pandas でベクトル化したもの（4,441銘柄 × 10年を回すため）。
+
+    SPLIT_UNITS のとき（adj に AdjFactor が要る）、決算ごとに株数・1株の値の単位を決め（split_units）、分割をまたいで
+    比べる・足す・株価と組む所だけ単位をそろえる。単位の列（_u_*）を残し、行の日の単位への直しは build がする。
     """
+    units = bool(SPLIT_UNITS) and adj is not None
+    if units:
+        fins = fins.reset_index(drop=True)
+        fins = pd.concat([fins, SU.disclosure_units(fins, SU.Splits(adj), _business_days(data_dir))], axis=1)
     df = actual_disclosures(fins)
     raw_op, raw_ver = raw_versions(df)
 
@@ -2723,6 +2788,13 @@ def quarterize_panel(fins: pd.DataFrame, data_dir: str = DATA_DIR,
         prev_val = grp[src].shift(1)
         prev_q = grp["quarter"].shift(1)
         contiguous = prev_q == df["quarter"] - 1
+        if units and src == "EPS":
+            # 直さない単期の値も残す（4期の和で、直した期を含まない窓は今の作りの足し方の結果をそのまま使うため）
+            df["_q_eps_raw"] = np.where(df["quarter"] == 1, df[src],
+                                        np.where(contiguous, df[src] - prev_val, np.nan))
+            # 前の四半期の累計1株利益を、この決算の単位に直してから引く（間に分割が無ければ値はそのまま）
+            prev_val = pd.Series(SU.convert(prev_val, grp["_u_ps"].shift(1), df["_u_ps"], per_share=True),
+                                 index=df.index)
         df[dst] = np.where(
             df["quarter"] == 1, df[src],
             np.where(contiguous, df[src] - prev_val, np.nan),
@@ -2748,6 +2820,8 @@ def quarterize_panel(fins: pd.DataFrame, data_dir: str = DATA_DIR,
     by_cq = df.groupby(["Code", "quarter"], sort=False)
     for src, dst in [("q_sales", "sales_growth"), ("q_eps", "eps_growth")]:
         prev = by_cq[src].shift(1)
+        if units and src == "q_eps":
+            prev = pd.Series(SU.convert(prev, by_cq["_u_ps"].shift(1), df["_u_ps"], per_share=True), index=df.index)
         # 従来の成長率。前年が0以下だと定義できない
         # （赤字 -> 黒字を +1000% のように表現しないため）
         df[dst] = np.where(prev > 0, (df[src] - prev) / prev * 100.0, np.nan)
@@ -2822,7 +2896,26 @@ def quarterize_panel(fins: pd.DataFrame, data_dir: str = DATA_DIR,
 
     # PER 用の12ヶ月EPS。単期EPSの4期和。
     # 赤字（0以下）でも値は残す。PER は後段で符号を見て扱う
-    df["eps_ttm"] = g_code["q_eps"].transform(lambda s: s.rolling(4, min_periods=4).sum())
+    if not units:
+        df["eps_ttm"] = g_code["q_eps"].transform(lambda s: s.rolling(4, min_periods=4).sum())
+    else:
+        # 4期の中に単位の違う期（分割の前後）か、単期の値を直した期があるときだけ、いちばん新しい決算の単位に直して
+        # 足し直す。ほかの窓は今の作りと同じ足し方（直さない単期の値の rolling）の結果をそのまま使う。rolling の合計は
+        # 前の値を足し引きして進むので、前のほうの1期を直すと、後の窓の和も最後の桁が動く（1ビットも変えないため）
+        def same(a, b):
+            a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
+            return (a == b) | (np.isnan(a) & np.isnan(b))
+        roll_raw = g_code["_q_eps_raw"].transform(lambda s: s.rolling(4, min_periods=4).sum())
+        u0 = df["_u_ps"]
+        total = df["q_eps"].copy()
+        touched = ~same(df["q_eps"], df["_q_eps_raw"])
+        for k in (1, 2, 3):
+            uk = g_code["_u_ps"].shift(k)
+            qk = g_code["q_eps"].shift(k)
+            total = total + pd.Series(SU.convert(qk, uk, u0, per_share=True), index=df.index)
+            touched |= (np.isfinite(uk) & np.isfinite(u0) & (uk != u0)).to_numpy()
+            touched |= ~same(qk, g_code["_q_eps_raw"].shift(k))
+        df["eps_ttm"] = roll_raw.where(~touched, total)
 
     # BPS は提供値が46.7%しか無いので、株主資本と株数から作る（約94%）。
     # 提供値があるときはそれを優先し、無いところだけ埋める。
@@ -2834,6 +2927,8 @@ def quarterize_panel(fins: pd.DataFrame, data_dir: str = DATA_DIR,
                  else pd.Series(np.nan, index=df.index))
     df["bps_basis"] = np.where(df["BPS"].notna(), "provided",
                                np.where(bps_calc.notna(), "calc", "none"))
+    if units:
+        df["_u_bps"] = np.where(df["BPS"].notna(), df["_u_ps"], df["_u_sh"])
     df["BPS"] = df["BPS"].where(df["BPS"].notna(), bps_calc)
 
     # 自己資本比率。常に Eq / TA から計算する（単位を揃えるため）。
@@ -2908,6 +3003,13 @@ def quarterize_panel(fins: pd.DataFrame, data_dir: str = DATA_DIR,
     div = col("FDivAnn")
     div = div.where(div.notna(), col("DivAnn"))
     df["dps"] = div
+    if units:
+        # 予想（FDivAnn）は開示日の単位。分割を見越した単位の判定（_c_post）は予想の行だけに残す
+        fc = col("FDivAnn").notna()
+        df["_u_dps"] = np.where(fc, df["_u_fc"], df["_u_ps"])
+        df["_c_post"] = df["_c_post"].where(fc)
+        df["_u_post"] = df["_u_post"].where(fc)
+        div = pd.Series(SU.convert(div, df["_u_dps"], df["_u_ps"], per_share=True), index=df.index)
     df["has_dividend"] = np.where(div.notna(), (div > 0).astype(float), np.nan)
     # 配当性向。提供値（22.7%）が無ければ EPS から計算
     payout_calc = np.where(df["EPS"] > 0, div / df["EPS"] * 100.0, np.nan)
@@ -2918,7 +3020,7 @@ def quarterize_panel(fins: pd.DataFrame, data_dir: str = DATA_DIR,
 
     # --- 本の第2・3章の抜け（現金・投資CF・財務CF・CFの増減・持続可能成長率・株主資本回転率・
     #     増配・BPS の変化・株数の変化・会計基準）。BOOK_COLS / add_book_ratios --- #
-    df = add_book_ratios(df, adj)
+    df = add_book_ratios(df, adj, units=units)
 
     # --- 会社予想（今期の伸び見通し）--- #
     # 予想営業利益 / 直前に終わった事業年度の実績。1を超えれば増益見通し。
@@ -3046,6 +3148,7 @@ def quarterize_panel(fins: pd.DataFrame, data_dir: str = DATA_DIR,
              "net_margin", "ordinary_margin", "asset_turnover",
              "guidance_op_growth", "guidance_revision"] + BOOK_COLS
             + [c for c in ("EPS", "eps_ttm") if c in df.columns]
+            + ([c for c in SPLIT_UNIT_COLS if c in df.columns] if units else [])
             + [c for a in axes for c in (
                 f"{a}_q0", f"{a}_q1", f"{a}_q2", f"{a}_q3",
                 f"{a}_chg1", f"{a}_chg2", f"{a}_chg3",
@@ -3701,7 +3804,7 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
 
     def adj_panel(cols: List[str]) -> pd.DataFrame:
         """日足の調整倍率（決算の株数・BPS と財務の入力に使う）。決算と同じ元の番号で引く（⑤ で分けても）。"""
-        p = df[cols]
+        p = df[[c for c in cols if c in df.columns]]       # AdjFactor の無い日足（テスト）でも動くように
         if _back is not None:
             p = p.assign(Code=p["Code"].astype(str).map(_back).fillna(p["Code"]).to_numpy())
         return p
@@ -3711,13 +3814,13 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     # data_dir を渡す（渡さないと既定の research/_data のバリュエーションを読み、
     # 別の場所のデータで作ったときに API の ROE が抜けていた。2026-09-25）
     # 株数・BPS の前年同期比を分割で跳ばせないために、株価パネルの調整倍率を渡す
-    q = quarterize_panel(fins, data_dir, adj=adj_panel(["Code", "Date", "close_raw", "close"]))
+    q = quarterize_panel(fins, data_dir, adj=adj_panel(["Code", "Date", "close_raw", "close", "AdjFactor"]))
     samples = attach_fins(samples, q)
     pit_info = None
     if PIT_FINS:
         # 決算の出し直しの間の行を、その日に分かっていた版で付け直す（2026-10-30 から既定。--no-pit-fins で前の作り）
         samples, pit_info = repair_reissued(samples, q, fins, data_dir,
-                                            adj=adj_panel(["Code", "Date", "close_raw", "close"]))
+                                            adj=adj_panel(["Code", "Date", "close_raw", "close", "AdjFactor"]))
         print(f"[merge] 決算の出し直し（その日の版で付け直す）: 出し直しの窓 {pit_info['windows']:,} / 当たる行 "
               f"{pit_info['rows']:,}件 / 値が変わった行 {pit_info['changed']:,}件")
     # 決算が古すぎる（1年以上前）場合は使わない
@@ -3743,10 +3846,40 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
                         for c in rev.columns)
         print(f"[rev] 予想修正 {rev.shape[1]}列を追加: {cov}")
 
+    # --- 株式分割の単位（SPLIT_UNITS）--- #
+    # 決算の株数・1株の値を、行の日の単位（その日までに権利落ちした分割を入れた単位）に直してから株価と組む。
+    # 決算の単位と行の日の単位が同じ行（間に分割が無い行）は、値に何も掛けない（今と同じ値）
+    sh_t, eps_t, bps_t, dps_t = samples["shares_out"], samples["eps_ttm"], samples["BPS"], samples["dps"]
+    if SPLIT_UNITS and "_u_sh" in samples.columns:
+        u_t = SU.Splits(adj_panel(["Code", "Date", "AdjFactor"])).index(samples["Code"], samples["Date"])
+        sh_t = pd.Series(SU.convert(samples["shares_out"], samples["_u_sh"], u_t, per_share=False), index=samples.index)
+        eps_t = pd.Series(SU.convert(samples["eps_ttm"], samples["_u_ps"], u_t, per_share=True), index=samples.index)
+        bps_t = pd.Series(SU.convert(samples["BPS"], samples["_u_bps"], u_t, per_share=True), index=samples.index)
+        # 予想の1株配当は開示日の単位。分割を見越した単位と判定したもの（_c_post）は、その分割の権利落ち日以後の
+        # 行だけその単位で読む（その前の日には分割がデータに無い。予測の時と同じにする）
+        post = (samples["_c_post"].notna() & (samples["_c_post"] <= samples["Date"])).to_numpy()
+        dps_s = SU.convert(samples["dps"], samples["_u_dps"], u_t, per_share=True)
+        dps_p = SU.convert(samples["dps"], samples["_u_post"], u_t, per_share=True)
+        dps_t = pd.Series(np.where(post, dps_p, dps_s), index=samples.index)
+        if post.any():
+            # 配当の伸びもその行だけ、1年前の配当を同じ単位に直して比べ直す
+            py_t = SU.convert(samples["_dps_py"], samples["_u_dps_py"], u_t, per_share=True)
+            g = _sym_change(pd.Series(dps_p, index=samples.index), pd.Series(py_t, index=samples.index)).to_numpy()
+            up = np.where(np.isfinite(dps_p) & np.isfinite(py_t), (dps_p > py_t).astype(float), np.nan)
+            samples.loc[post, "div_growth_sym"] = g[post]
+            samples.loc[post, "div_up"] = up[post]
+        moved = {name: int((np.isfinite(u) & np.isfinite(u_t) & (u != u_t)).sum())
+                 for name, u in (("株数", samples["_u_sh"].to_numpy(dtype=float)),
+                                 ("1株利益", samples["_u_ps"].to_numpy(dtype=float)),
+                                 ("1株純資産", samples["_u_bps"].to_numpy(dtype=float)),
+                                 ("1株配当", np.where(post, samples["_u_post"], samples["_u_dps"]).astype(float)))}
+        print("[split] 分割をまたいで単位を直した行: " + " / ".join(f"{k} {v:,}" for k, v in moved.items())
+              + f" / 予想配当を分割後の単位で読んだ行 {int(post.sum()):,}")
+
     # --- 時価総額 --- #
     # 時価総額は未調整終値 × 開示時点の株数。
     # 調整後株価を使うと、後年の分割ぶんだけ過小評価される
-    samples["market_cap"] = samples["close_raw"] * samples["shares_out"] / 1e8
+    samples["market_cap"] = samples["close_raw"] * sh_t / 1e8
 
     # --- バリュエーション --- #
     # PER / PBR は API に項目が無い（docs/DATA_FIELDS.md の実測）ので、
@@ -3757,10 +3890,10 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     # 逆数の益回り（EPS/株価）にすれば符号がそのまま意味を持ち、
     # 赤字企業も連続量として扱える。PER 自体は黒字のときだけ持つ。
     px = samples["close_raw"]
-    samples["earnings_yield"] = np.where(px > 0, samples["eps_ttm"] / px * 100.0,
+    samples["earnings_yield"] = np.where(px > 0, eps_t / px * 100.0,
                                          np.nan)
     # 純資産倍率の逆数。BPS が負（債務超過）でも意味を保つ
-    samples["book_yield"] = np.where(px > 0, samples["BPS"] / px, np.nan)
+    samples["book_yield"] = np.where(px > 0, bps_t / px, np.nan)
 
     # PER / PBR は分母が小さいと発散する。
     # 実測で per の最大が 4.0e17 まで出ていた（EPS が丸め誤差レベル）。
@@ -3783,7 +3916,7 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
         pd.Series(np.where(mc > 0, samples["fcf_cum"] / 1e8 / mc * 100.0, np.nan),
                   index=samples.index), -500.0, 500.0, "fcf_yield")
     # 配当利回り
-    samples["div_yield"] = np.where(px > 0, samples["dps"] / px * 100.0, np.nan)
+    samples["div_yield"] = np.where(px > 0, dps_t / px * 100.0, np.nan)
     # 本の第2章: 現金同等物・投資CF・財務CF を時価総額で割る（%。円→億円）
     for src, dst, lo, hi in (("cash_eq_last", "cash_mcap", 0.0, 500.0),
                              ("cfi_cum", "cfi_mcap", -500.0, 500.0),
@@ -3801,8 +3934,8 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     # API 値はクリップされていない（実測 PER 最大 18,920）ので、
     # 自前と同じ上限を掛けてから使う。API が無い行は自前で埋める。
     av = api_valuation(samples, "Date", data_dir=data_dir)
-    per = np.where(samples["eps_ttm"] > 0, px / samples["eps_ttm"], np.nan)
-    pbr = np.where(samples["BPS"] > 0, px / samples["BPS"], np.nan)
+    per = np.where(eps_t > 0, px / eps_t, np.nan)
+    pbr = np.where(bps_t > 0, px / bps_t, np.nan)
     for name, own, cap in (("per", per, PER_MAX), ("pbr", pbr, PBR_MAX)):
         a = (av[f"api_{name}"].to_numpy() if USE_API_VALUATION.get(name, True)
              else np.full(len(samples), np.nan))
@@ -3836,6 +3969,9 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
         if n:
             print(f"[filter] {name} > {cap:g} を欠測に: {n:,}件"
                   f"（分母が丸め誤差レベル。逆数側は残している）")
+
+    # 単位の列は直しに使い終わったので落とす（学習データには残さない）
+    samples = samples.drop(columns=[c for c in SPLIT_UNIT_COLS if c in samples.columns])
 
     # --- 2026-09-22 に足した8本から作る特徴量 --- #
     #
@@ -4026,8 +4162,9 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     import financial_inputs as FI
     print("[finance] E121 C: 13 financial inputs / quality columns")
     finance = FI.calculate(samples[["Code", "Date", "close_raw"]],
-                           adj_panel(["Code", "Date", "close", "close_raw"]),
-                           fins, topix, FI.yields(data_dir))
+                           adj_panel(["Code", "Date", "close", "close_raw", "AdjFactor"]),
+                           fins, topix, FI.yields(data_dir),
+                           split_units=bool(SPLIT_UNITS), days=_business_days(data_dir))
     for col in FI.COLUMNS:
         samples[col] = finance[col].to_numpy()
 
