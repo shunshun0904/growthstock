@@ -255,5 +255,30 @@ class TestQuarterizeWithSplitUnits(unittest.TestCase):
                 self.assertTrue((pd.Series(a).astype(str) == pd.Series(b).astype(str)).all(), c)
 
 
+
+class TestSwitchDate(unittest.TestCase):
+    """本番の既定（運用者の選択 2026-12-14「12/19 の週次から入れる（推奨）」）: JST の 12/19 から入る。"""
+
+    def test_switch_on_the_weekly_retrain_day(self):
+        import datetime as dt
+        self.assertFalse(B.split_units_on(dt.date(2026, 12, 18)))    # 金曜の夜の連鎖までは今の作り
+        self.assertTrue(B.split_units_on(dt.date(2026, 12, 19)))     # 土曜 00:00 JST の学習から
+        self.assertTrue(B.split_units_on(dt.date(2027, 1, 4)))
+        self.assertEqual(B.SPLIT_UNITS_FROM, dt.date(2026, 12, 19))
+
+    def test_jst_day_boundary(self):
+        """土曜 00:00 JST は金曜 15:00 UTC。ランナーの時計（UTC）ではなく JST の日付で決める。"""
+        import datetime as dt
+        fake = dt.datetime(2026, 12, 18, 15, 0, tzinfo=dt.timezone.utc)
+
+        class _DT(dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fake.astimezone(tz) if tz else fake.replace(tzinfo=None)
+        with mock.patch.object(B.dt, "datetime", _DT):
+            self.assertEqual(B._jst_today(), dt.date(2026, 12, 19))
+            self.assertTrue(B.split_units_on(B._jst_today()))
+
+
 if __name__ == "__main__":
     unittest.main()

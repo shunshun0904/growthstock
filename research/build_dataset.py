@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime as dt
 import glob
 import io
 import json
@@ -354,8 +355,24 @@ EDINET_LAG_DAYS = _sweep_override("EDINET_LAG_DAYS", 125, int)
 #: 時価総額・利回り（益回り・純資産・配当・自前の PER/PBR）・4四半期の1株利益の和・前年同期比（1株利益の伸び・配当の伸び・
 #: 1株純資産と株数の前年比）・評価用の株数（tv_）が変わる。分割をまたがない行の値は変わらない（1ビットも）。
 #: 2026-12-14 の昔の学習期間の検証で、行の約1%が分割の比だけずれているのを見つけた（J-Quants の時価総額と比べて）。
-#: 運用者の選択「単位だけそろえる（推奨）」「前年比の列も含める（推奨）」。本番に入れるかは実験153 の結果を見て決める
-SPLIT_UNITS = _sweep_override("SPLIT_UNITS", False, _flag)
+#: 運用者の選択「単位だけそろえる（推奨）」「前年比の列も含める（推奨）」。実験153（docs/MODEL_ADOPTION_RULES.md §127-3）で
+#: J-Quants の時価総額・PBR と分割の比だけずれた行がほぼ 0 になり、+10% の lgbm は A「上がる」・C「変わらない」（どちらも
+#: 「下がる」ではない）。運用者の選択（2026-12-14）「12/19 の週次から入れる（推奨）」で、SPLIT_UNITS_FROM（JST）から既定で入る:
+#: 金曜（12/18）の夜の連鎖（予測は関門が土曜に回す）までは今の作り、土曜（12/19）の学習（8本）と 12:00 の予測（12/18 の分）
+#: から直した値。前の作りは SWEEP_SPLIT_UNITS=0 で戻せる。直しで変わる列は features.REDEFINED で 12/18 以降の行だけ比べる（§127-4）
+SPLIT_UNITS_FROM = dt.date(2026, 12, 19)
+
+
+def split_units_on(today: dt.date) -> bool:
+    """その日（JST）に、株式分割の単位の直し（SPLIT_UNITS）を既定で入れるか。"""
+    return today >= SPLIT_UNITS_FROM
+
+
+def _jst_today() -> dt.date:
+    return dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).date()
+
+
+SPLIT_UNITS = _sweep_override("SPLIT_UNITS", split_units_on(_jst_today()), _flag)
 #: ③ で見る規模区分の名前
 SCALECAT_SMALL1 = "TOPIX Small 1"
 SCALECAT_SMALL2 = "TOPIX Small 2"
@@ -3875,6 +3892,10 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
                                  ("1株配当", np.where(post, samples["_u_post"], samples["_u_dps"]).astype(float)))}
         print("[split] 分割をまたいで単位を直した行: " + " / ".join(f"{k} {v:,}" for k, v in moved.items())
               + f" / 予想配当を分割後の単位で読んだ行 {int(post.sum()):,}")
+    elif SPLIT_UNITS:
+        print("[split] 株式分割の単位の直しを入れる設定だが、株価に AdjFactor が無いので直さない（今の作りの値）")
+    else:
+        print(f"[split] 株式分割の単位の直しは入れない（今の作り。{SPLIT_UNITS_FROM} から既定で入る）")
 
     # --- 時価総額 --- #
     # 時価総額は未調整終値 × 開示時点の株数。
@@ -4292,6 +4313,8 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
         # 予測用に作ったデータセットかどうか。True のものを学習に使ってはいけない
         "keepUnlabeled": bool(KEEP_UNLABELED),
         "pitFins": bool(PIT_FINS),
+        # 株式分割の単位の直し（SPLIT_UNITS。2026-12-19 から既定。§127-4）
+        "splitUnits": bool(SPLIT_UNITS),
         "nUnlabeled": int(out["label"].isna().sum()),
         "cooldown": BREAKOUT_COOLDOWN,
         # 高値更新の判定の基準（既定 high / True。実験90 が close / False を試す）

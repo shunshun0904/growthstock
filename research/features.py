@@ -580,6 +580,32 @@ REDEFINED: Dict[str, str] = {
     "lvs_ratio_chg": "2026-12-14",
 }
 
+#: 株式分割の前後で、決算の株数・1株の値を株価と同じ単位にそろえた（build_dataset.SPLIT_UNITS。実験153・
+#: docs/MODEL_ADOPTION_RULES.md §127）。運用者の選択（2026-12-14）「12/19 の週次から入れる（推奨）」で、2026-12-19（土）の
+#: 学習と、その日の 12:00 の予測（12/18 の分）から新しい作り。列は実験153 で値が変わった64列（すべて変わってよい列の中）。
+#: 前の作りで控えた行と、直した作りで作り直した値は、分割をまたぐ行で一致しないのが当たり前なので、12/18 以降の行だけ比べる。
+#: bps_yoy・bps_yoy_p1・shares_yoy・shares_yoy_p1（上の 10/19）も、ここで 12/18 に変わる
+SPLIT_UNITS_REDEFINED = (
+    # 1株利益の伸び（前の期の1株利益を同じ単位に直して比べる。4四半期の和も）
+    "eps_growth_q0", "eps_growth_q1", "eps_growth_q2", "eps_growth_q3",
+    "eps_growth_sym_q0", "eps_growth_sym_q1", "eps_growth_sym_q2", "eps_growth_sym_q3",
+    "eps_growth_chg", "eps_growth_chg1", "eps_growth_chg2", "eps_growth_chg3", "eps_growth_chg_3q",
+    "eps_growth_sym_chg", "eps_growth_sym_chg1", "eps_growth_sym_chg2", "eps_growth_sym_chg3", "eps_growth_sym_chg_3q",
+    "eps_growth_accel", "eps_growth_sym_accel", "eps_growth_pos_ratio", "eps_growth_sym_pos_ratio",
+    "eps_growth_up_streak", "eps_growth_sym_up_streak", "eps_growth_turn",
+    # 時価総額（未調整の終値 × 行の日の単位の株数）と、それで割る列
+    "log_market_cap", "cap_band", "cash_mcap", "cfi_mcap", "cff_mcap", "xh_bookval_mc", "xh_net_mc",
+    "ed_netcash_mcap", "ed_re_mcap", "ed_ev_ebitda", "ed_div_yield", "ed_buyback_yield", "ed_fcf_yield", "ed_xhold_mcap",
+    # 利回り・倍率（1株の値 ÷ 終値、または時価総額で割る）
+    "earnings_yield", "book_yield", "div_yield", "sales_yield", "cfo_yield", "fcf_yield", "psr", "per", "pbr", "peg",
+    "jq_per_gap", "payout_ratio", "sustainable_growth", "sustainable_growth_chg1", "sustainable_growth_chg2",
+    # 前年比（1株の値・株数どうし）と配当の伸び
+    "bps_yoy", "bps_yoy_p1", "shares_yoy", "shares_yoy_p1", "div_growth_sym", "div_growth_sym_p1", "div_up",
+    # 理論株価の利回り（評価用の株数）
+    "tv_book_yield", "tv_earnings_yield", "tv_div_yield",
+)
+REDEFINED.update({c: "2026-12-18" for c in SPLIT_UNITS_REDEFINED})
+
 
 #: プリセットごとに、グループから抜く列。
 #:

@@ -120,14 +120,38 @@ class Compare(unittest.TestCase):
         # 本番の表に progress_pct が入っていること（main が使う）
         import features as F
         self.assertEqual(F.REDEFINED.get("progress_pct"), "2026-10-02")
-        # 10/16 夜の調整後終値の付け直しで、分割をならす倍率が変わった BPS・株数の前年同期比も直した日足の予測（10/19）から
+        # 10/16 夜の調整後終値の付け直しで、分割をならす倍率が変わった BPS・株数の前年同期比は直した日足の予測（10/19）から
+        # 比べていたが、株式分割の単位の直し（build_dataset.SPLIT_UNITS。12/19 の週次から）でもう一度変わるので 12/18 から
         for c in ("bps_yoy", "bps_yoy_p1", "shares_yoy", "shares_yoy_p1"):
-            self.assertEqual(F.REDEFINED.get(c), "2026-10-19")
+            self.assertEqual(F.REDEFINED.get(c), "2026-12-18")
         # 同じ日の大量保有報告書の選び方を max_ratio にした（実験145。12/14 の予測から）。件数・日数の列は変わらない
         for c in ("lvs_ratio", "lvs_ratio_chg"):
             self.assertEqual(F.REDEFINED.get(c), "2026-12-14")
         for c in ("lvs_days", "lvs_n_20", "lvs_n_60", "lvs_n_250"):
             self.assertNotIn(c, F.REDEFINED)
+
+    def test_split_units_columns_are_compared_from_the_switch(self):
+        """
+        株式分割の単位の直し（build_dataset.SPLIT_UNITS。運用者の選択 2026-12-14「12/19 の週次から入れる（推奨）」）で値が
+        変わる64列（実験153 で変わった列。docs/MODEL_ADOPTION_RULES.md §127）は、直した作りで予測する最初の日
+        （12/18 の分。土曜 12/19 の 12:00 に予測する）からの行だけ比べる。分割をまたがない列は入れない。
+        """
+        import features as F
+        import build_dataset as B
+        cols = set(F.columns(F.DEFAULT_PRESET))
+        t = F.SPLIT_UNITS_REDEFINED
+        self.assertEqual((len(t), len(set(t))), (64, 64))
+        self.assertTrue(set(t) <= cols)
+        for c in t:
+            self.assertEqual(F.REDEFINED[c], "2026-12-18", c)
+        # 切り替えの日（JST）の前日の分から比べる（金曜 12/18 の分は、土曜 12/19 に直した作りで予測する）
+        self.assertEqual(B.SPLIT_UNITS_FROM.isoformat(), "2026-12-19")
+        # 分割に関わらない列・ほかの日付の列は変えない
+        for c in ("close_vs_high", "vol_20d", "credit_ratio", "tv_rf", "tv_beta", "fund_complete"):
+            self.assertNotIn(c, t)
+        self.assertEqual(F.REDEFINED["progress_pct"], "2026-10-02")
+        self.assertEqual(F.REDEFINED["nk225_ret_20"], "2026-10-19")
+        self.assertEqual(F.REDEFINED["lvs_ratio"], "2026-12-14")
 
     def test_early_run_day_is_not_compared(self):
         """
