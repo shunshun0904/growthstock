@@ -368,6 +368,26 @@ def short(params: dict) -> str:
     return E151.short(params)
 
 
+#: 非公開の下書き（Release e146-work。Run Experiment の入力 private_out=e146-work で上げる。名前に e152_ と run の ID が付く）
+#: に写すもの。運用者の依頼（2026-12-14）「新たに追加された学習期間（昔）のデータのEDAとバリデーションチェックをして
+#: アーティファクトで見してほしいです」: 実験152 が使った表そのものを手元で確かめるため（公開の成果物・ログには出さない）
+PRIVATE_OUT = os.path.join(DATA_DIR, "private_out")
+PRIVATE_FILES = ("frame.parquet", "stamp.json")
+
+
+def write_private_out(cache: str = None, out: str = None) -> int:
+    """置いた表と記録（PRIVATE_FILES）を、上げる置き場に e152_ を付けた名前で写す。写した数を返す。"""
+    cache = CACHE if cache is None else cache
+    out = PRIVATE_OUT if out is None else out
+    missing = [n for n in PRIVATE_FILES if not os.path.exists(os.path.join(cache, n))]
+    if missing:
+        raise SystemExit(f"置いた表が無い（{', '.join(missing)}）。先に archive=convert の回で表を作る")
+    os.makedirs(out, exist_ok=True)
+    for name in PRIVATE_FILES:
+        shutil.copy2(os.path.join(cache, name), os.path.join(out, f"{TAG}_{name}"))
+    return len(PRIVATE_FILES)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="実験152: 2009年からの学習データで +10% の lgbm を探索し直すと良くなるか")
     ap.add_argument("--trials-a", type=int, default=TRIALS["A"])
@@ -377,7 +397,13 @@ def main(argv=None) -> int:
     ap.add_argument("--seeds", default=",".join(map(str, SEEDS)))
     ap.add_argument("--budget", type=float, default=BUDGET_MIN, help="新しい計算を始めてよい時間（分）")
     ap.add_argument("--rebuild", action="store_true", help="表を作り直す（以前の結果は使えなくなる）")
+    ap.add_argument("--export", action="store_true",
+                    help="置いた表と記録を非公開の下書きに上げる置き場に写すだけ（計算しない。入力 private_out=e146-work と一緒に）")
     args = ap.parse_args(argv)
+    if args.export:
+        n = write_private_out()
+        log(f"置いた表と記録を {PRIVATE_OUT} に写した（{n}ファイル。private_out=e146-work なら非公開の下書きに上がる）")
+        return 0
     TRIALS.update({"A": int(args.trials_a), "B": int(args.trials_b), "C": int(args.trials_c)})
     shifts = [int(x) for x in args.shifts.split(",") if x.strip()]
     seeds = [int(x) for x in args.seeds.split(",") if x.strip()]

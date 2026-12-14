@@ -217,6 +217,26 @@ class 窓(unittest.TestCase):
         self.assertEqual(len(two), 1)
 
 
+class 書き出し(unittest.TestCase):
+    def test_置いた表と記録を_e152_を付けて写す_計算はしない(self):
+        keep = (E.CACHE, E.PRIVATE_OUT)
+        d = tempfile.mkdtemp()
+        try:
+            E.CACHE, E.PRIVATE_OUT = os.path.join(d, "cache"), os.path.join(d, "out")
+            with self.assertRaises(SystemExit):                              # 表が無ければ止める
+                E.main(["--export"])
+            os.makedirs(E.CACHE)
+            for name in E.PRIVATE_FILES:
+                with open(os.path.join(E.CACHE, name), "w", encoding="utf-8") as fh:
+                    fh.write(name)
+            self.assertEqual(E.main(["--export"]), 0)
+            self.assertEqual(sorted(os.listdir(E.PRIVATE_OUT)), ["e152_frame.parquet", "e152_stamp.json"])
+            self.assertFalse(os.path.exists(os.path.join(E.CACHE, "summary.json")))  # 計算していない
+        finally:
+            E.CACHE, E.PRIVATE_OUT = keep
+            shutil.rmtree(d, ignore_errors=True)
+
+
 class 準備(unittest.TestCase):
     def test_表も保管も無ければ止める(self):
         keep = (E.CACHE, E.ARCHIVE)
