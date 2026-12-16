@@ -263,6 +263,36 @@ class Margin(Base):
         self.assertEqual(list(out.columns), ["Date", "Code", "LongVol", "ShrtVol"])
 
 
+class IndexCodes(Base):
+    def test_codes_that_appear_after_the_bulk_are_not_added(self):
+        # 2026-12-14 の分から、日々の取り込みに載る指数のコードが増えた（実験154 の1回目が変換の突き合わせで止まった）。
+        # 一括の最後の日（期間の名前 201609-201610 → 2016-10-31）より後に data-raw に出てきたコードは足さない
+        header = ["Date", "Code", "O", "H", "L", "C"]
+        rows = [[d, c, "1", "1", "1", "100"] for c in ("0040", "0500") for d in ("2016-09-30", "2016-10-03", "2016-10-04")]
+        make_tar(os.path.join(self.tars, "indices_bars_daily__historical__201609-201610.tar"),
+                 [("i/2016.csv.gz", csv_text(header, rows))])
+        raw = pd.DataFrame({"Date": pd.to_datetime(["2016-10-03", "2016-10-04", "2016-11-01"]),
+                            "Code": ["0040", "0040", "0500"], "O": 1.0, "H": 1.0, "L": 1.0, "C": 100.0})
+        raw = raw.astype({"Code": object})
+        raw.to_parquet(os.path.join(self.raw, "indices_2016.parquet"), index=False)
+        self.assertEqual(C.tars_last_date(self.tars, "indices_bars_daily"), pd.Timestamp("2016-10-31"))
+        os.makedirs(self.out)
+        rec = C.convert_kind("indices", self.tars, self.raw, trade_days(), self.out)
+        self.assertEqual(rec["compare"]["both"], 2)
+        self.assertEqual(rec["compare"]["bulk_only"], 0)
+        self.assertEqual(rec["compare"]["raw_only"], 0)
+        out = pd.read_parquet(os.path.join(self.out, "indices_2016.parquet"))
+        older = out[out["Date"] < pd.Timestamp("2016-10-03")]
+        self.assertEqual(older["Code"].tolist(), ["0040"])
+
+    def test_last_date_from_live_and_historical_names(self):
+        for name in ("indices_bars_daily__historical__200805-202611.tar",
+                     "indices_bars_daily__live__20261201-20261211__r2.tar"):
+            open(os.path.join(self.tars, name), "wb").close()
+        self.assertEqual(C.tars_last_date(self.tars, "indices_bars_daily"), pd.Timestamp("2026-12-11"))
+        self.assertIsNone(C.tars_last_date(self.tars, "no_such_slug"))
+
+
 class MarginAlert(Base):
     def test_sanitize_and_nested_reason(self):
         header = ["PubDate", "Code", "AppDate", "PubReason", "ShrtOutRatio", "ShrtOutChg", "TSEMrgnRegCls"]

@@ -132,6 +132,25 @@ def tar_paths(tars_dir: str, slug: str) -> List[str]:
     return out
 
 
+def tars_last_date(tars_dir: str, slug: str) -> Optional[pd.Timestamp]:
+    """
+    その種別の tar の名前の期間（<区分>__YYYYMM-YYYYMM・YYYYMMDD-YYYYMMDD）から、一括のいちばん最後の日。月だけの期間は月末。
+    名前から読めなければ None。
+    """
+    last = None
+    for p in tar_paths(tars_dir, slug):
+        m = _TAR_NAME.match(os.path.basename(p))
+        end = m.group("period").split("-")[-1] if m else ""
+        if len(end) == 8:
+            d = pd.Timestamp(f"{end[:4]}-{end[4:6]}-{end[6:]}")
+        elif len(end) == 6:
+            d = pd.Timestamp(f"{end[:4]}-{end[4:6]}-01") + pd.offsets.MonthEnd(0)
+        else:
+            continue
+        last = d if last is None or d > last else last
+    return last
+
+
 def iter_csv(paths: Sequence[str], usecols: Optional[Sequence[str]] = None) -> Iterator[Tuple[str, pd.DataFrame]]:
     """
     tar の中の CSV（.csv.gz）を1つずつ、値を文字列のまま読む（空は ""）。(中の名前, 表)。
@@ -629,7 +648,19 @@ def convert_kind(kind: str, tars_dir: str, raw_dir: str, trade_days: Sequence[dt
         want = {d.isoformat() for d in JB.margin_candidates(list(trade_days))}
         keep = lambda df: df["Date"].isin(want)  # noqa: E731
     elif kind == "indices":
-        codes = set(load_raw(raw_dir, kind, columns=["Code"])["Code"].astype(str))
+        # 取り込みが追ってきた指数のコードだけを足す。数えるのは一括の最後の日までに data-raw にあったコード（2026-12-14 の分から
+        # 日々の取り込みに載る指数が 79 → 152 に増えた。プレミアムで API が返す指数が増えたためとみられる。増えたコードまで残すと、
+        # 一括にしか無い昔の行が重なる期間に大量に出て、突き合わせが止まる。実験154 の1回目 run 49890144599）
+        raw_codes = load_raw(raw_dir, kind, columns=["Code", "Date"])
+        end = tars_last_date(tars_dir, slug)
+        recent = set()
+        if end is not None and len(raw_codes):
+            after = pd.to_datetime(raw_codes["Date"]) > end
+            recent = set(raw_codes.loc[after, "Code"].astype(str)) - set(raw_codes.loc[~after, "Code"].astype(str))
+            raw_codes = raw_codes[~after]
+        codes = set(raw_codes["Code"].astype(str))
+        if recent:
+            log(f"indices: 一括の最後の日（{end.date()}）より後に data-raw に出てきた指数のコード {len(recent)}本は足さない")
         keep = lambda df: df["Code"].isin(codes)  # noqa: E731
     log(f"{kind}: 一括を読む（{slug}）。data-raw の最初の日 {cutoff.date()}")
     bulk, stats = read_kind(kind, tars_dir, tmpl, day_str, keep)
