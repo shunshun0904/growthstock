@@ -849,9 +849,14 @@ def print_record(rec: dict) -> None:
         print("  書いた: " + " ".join(f"{w['year']}({w['rows']:,}行・うち data-raw {w['raw_rows']:,})" for w in rec["written"]))
 
 
+#: 変換はしないが、実験が保管から読む一括（Run Experiment が一緒に取り出す）。売買内訳は実験154 の信用評価損益率の推定
+#: （research/breakdown_archive.py が年別の breakdown_* にする。docs/MODEL_ADOPTION_RULES.md §129）
+EXTRA_SOURCES = ("markets_breakdown",)
+
+
 def source_names() -> List[str]:
     """変換が読む一括のファイルの名前の頭（tar の <slug>__*.tar）。Run Experiment が保管から取り出すものを決めるのに使う。"""
-    return sorted({slug for slug, _ in SOURCES.values()} | {CALENDAR_SOURCE})
+    return sorted({slug for slug, _ in SOURCES.values()} | {CALENDAR_SOURCE} | set(EXTRA_SOURCES))
 
 
 def main(argv: Optional[List[str]] = None) -> int:

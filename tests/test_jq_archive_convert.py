@@ -340,7 +340,9 @@ class Main(Base):
         self.assertIn("equities_bars_daily", names)
         self.assertIn("indices_bars_daily_topix", names)
         self.assertIn("markets_calendar", names)
-        self.assertEqual(len(names), len(C.SOURCES) + 1)
+        # 変換はしないが実験154 が読む売買内訳も一緒に取り出す
+        self.assertIn("markets_breakdown", names)
+        self.assertEqual(len(names), len(C.SOURCES) + 1 + len(C.EXTRA_SOURCES))
         self.assertEqual(C.main(["--list-sources"]), 0)
 
     def test_check_only_writes_nothing(self):

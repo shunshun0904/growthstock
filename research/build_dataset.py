@@ -39,6 +39,7 @@ import availability as AV  # noqa: E402
 import features  # noqa: E402
 import label_specs as LS  # noqa: E402
 import extra_features  # noqa: E402
+import margin_pl as MPL  # noqa: E402
 import jquants_data_fetcher as JF  # noqa: E402
 import split_units as SU  # noqa: E402
 import technicals as TX  # noqa: E402
@@ -373,6 +374,25 @@ def _jst_today() -> dt.date:
 
 
 SPLIT_UNITS = _sweep_override("SPLIT_UNITS", split_units_on(_jst_today()), _flag)
+
+
+def _margin_pl_method(raw: str) -> str:
+    """信用評価損益率の作り（空 = 作らない・margin_pl.CONFIGS の名前）。ほかの値は止める（黙って別の作りにしない）。"""
+    v = raw.strip().lower()
+    if v in ("", "0", "off", "no", "false"):
+        return ""
+    if v in MPL.CONFIGS:
+        return v
+    raise SystemExit(f"SWEEP_MARGIN_PL は {'/'.join(MPL.CONFIGS)}・空のどれか（{raw!r}）")
+
+
+#: 信用評価損益率（credit_pl・credit_pl_mkt。research/margin_pl.py）を作るか・作り。空なら作らない（本番）。
+#: 運用者の依頼（2026-12-16）「信用評価損益率の特徴量を作ってほしいです」。実験154 で確かめる（docs/MODEL_ADOPTION_RULES.md §129）。
+#: 値は margin_pl.CONFIGS の名前（銘柄ごと・市場全体の推定のしかた）: vwap、breakdown、turnover（どちらの列も、売買内訳の信用新規買い・
+#: 信用返済売りで建て替えを数える作り。運用者の選択「建て替えを数える作りにする（推奨）」）。売買内訳は data_dir の breakdown_*
+#: （プレミアム専用。保管の一括から research/breakdown_archive.py で作る）。どれも 2026-09-25 以降は日次の信用残
+#: （margindaily_*）の本物の金額を使う
+MARGIN_PL = _sweep_override("MARGIN_PL", "", _margin_pl_method)
 #: ③ で見る規模区分の名前
 SCALECAT_SMALL1 = "TOPIX Small 1"
 SCALECAT_SMALL2 = "TOPIX Small 2"
@@ -3502,6 +3522,48 @@ def attach_credit_ratio(samples: pd.DataFrame, margin: pd.DataFrame,
     return out.drop(columns=["_avail"])
 
 
+def attach_margin_pl(samples: pd.DataFrame, margin: pd.DataFrame, bars: pd.DataFrame,
+                     master_hist: Optional[pd.DataFrame], data_dir: str, config: str,
+                     days=None) -> pd.DataFrame:
+    """
+    信用評価損益率（credit_pl・credit_pl_mkt）を足す（research/margin_pl.py。実験154）。行の並びとほかの列は変えない。
+    config は margin_pl.CONFIGS の名前（銘柄ごと・市場全体の推定のしかた）。
+
+    売買内訳の要る作りで data_dir に breakdown_* が無ければ止める（黙って vwap にしない）。2026-09-25 以降の本物の金額
+    （margindaily_*）が無いときも止める（運用者の選択「本物の金額に切り替える」をこっそり外さない）。
+    ログには件数と割合だけを出す（値の分布は出さない）。
+    """
+    m_pl, m_mkt = MPL.CONFIGS[config]
+    bd = load_parts("breakdown", data_dir) if {m_pl, m_mkt} & set(MPL.NEEDS_BREAKDOWN) else None
+    try:
+        truth = load_parts("margindaily", data_dir)
+    except SystemExit:
+        raise SystemExit("[credit_pl] 2026-09-25 からの本物の金額（margindaily_*）が無い（信用評価損益率は作らない）")
+    t0 = time.time()
+    pf = MPL.price_frame(bars, bd)
+    weekly = {}
+    for meth in dict.fromkeys((m_pl, m_mkt)):
+        w = MPL.weekly_cost(margin, None, master_hist, EXCLUDE_MKT_CODES, prices=pf, method=meth, truth=truth)
+        weekly[meth] = w
+        n = len(w)
+        if not n:
+            print(f"[credit_pl] {meth}: 週の行が無い")
+            continue
+        kinds = w["kind"].fillna("none").value_counts()
+        ks = " / ".join(f"{k} {v / n * 100:.1f}%" for k, v in kinds.items())
+        print(f"[credit_pl] {meth}: 週の行 {n:,}（本物 {w.attrs['truth_rows']:,}・9/25 以降で本物が無い "
+              f"{w.attrs['truth_missing_rows']:,}・建て替えを数えた週 {w.attrs['turnover_weeks']:,}）/ 使える "
+              f"{w['valid'].mean() * 100:.1f}% / 出どころ {ks} / 日足より前の基準日 {w.attrs['no_bar_rows']:,}行")
+    if bd is not None:
+        print(f"[credit_pl] 売買内訳 {pf.attrs['bd_first'].date()}〜{pf.attrs['bd_last'].date()}・{len(bd):,}行")
+    days = trading_calendar.load(data_dir).days if days is None else days
+    out = MPL.attach(samples, weekly[m_pl], pf, days, weekly_mkt=weekly[m_mkt])
+    for c in MPL.COLUMNS:
+        print(f"[credit_pl] {c}: 値あり {out[c].notna().mean() * 100:.1f}%（{len(out):,}行）")
+    print(f"[credit_pl] 作り {config}（銘柄ごと {m_pl}・市場全体 {m_mkt}）/ {time.time() - t0:.0f}秒")
+    return out
+
+
 #: 学習データの行の並び。build() はこの順に並べてから書く
 ROW_ORDER = ["Date", "Code"]
 
@@ -4097,6 +4159,11 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     samples = drop_non_common_shares(samples)
     if funnel is not None:
         funnel.add("common_stock", samples, active=bool(EXCLUDE_NON_COMMON))
+
+    # --- 信用評価損益率（推定。実験154 で確かめる。本番は MARGIN_PL が空で作らない） --- #
+    if MARGIN_PL:
+        samples = attach_margin_pl(samples, margin, adj_panel(["Code", "Date", "C", "Vo", "Va", "AdjFactor", "close"]),
+                                   mh if mh_paths else None, data_dir, MARGIN_PL)
 
     # --- 上場からの年数（実験47の候補。本番の列には入れていない） --- #
     # ⑤ で分けたときは区間で数える（gm は区間の名前ごと。区間の最初の行が上場日）
