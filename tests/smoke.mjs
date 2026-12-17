@@ -372,9 +372,11 @@ await page.getByRole('tab', { name: 'タイムマシーン' }).click();
 
 console.log('\n== 信用取引 ==');
 // 運用者の依頼 2026-12-17「日次の信用取引に関するデータはもはや、ダッシュボードに表示させたほうがよいデータだと思ってます」→
-// 選択「新しいタブを足す」「ブレイク予測の右」「9/25 からだけ」。合成データ（tests/fixtures/synthetic-stocks.json の credit。
-// scripts/credit_view.py で作った作り物）: A は最新の日（2026-11-20）に買い方 +10.0%・売り方 +4.3%・信用倍率 4.00倍・
-// 買い残 200,000株・2.00億円。B は最後の5日が売り残 0株（売り方の損益率と信用倍率は出さない）。C はデータなし
+// 選択「新しいタブを足す」「ブレイク予測の右」「9/25 からだけ」。同じ日の続き「日次の株価自体も載せて欲しい」「直近2ヶ月のみで良い」→
+// 選択「ローソク足」「平均建値の線を重ねる」。合成データ（tests/fixtures/synthetic-stocks.json の credit。scripts/credit_view.py で
+// 作った作り物。9/25〜12/11 の日足と 12/10 までの信用残から、2か月の窓で 10/12 より後だけ）: A は信用残の最新の日（12/10）に
+// 買い方 +10.0%・売り方 +4.3%・信用倍率 4.00倍・買い残 200,000株・2.00億円、株価の最新の日（12/11）の終値 1,110円。日足は45日
+// （陽線・陰線が交互）、信用残は44日。B は最後の5日が売り残 0株（売り方の損益率と信用倍率は出さない）。C はデータなし
 await page.getByRole('tab', { name: '信用取引', exact: true }).click();
 await page.waitForSelector('.credit-view', { timeout: 10000 });
 const crSelect = page.getByLabel('信用取引の銘柄', { exact: true });
@@ -388,25 +390,37 @@ check(crTiles.includes('+10.0%') && crTiles.includes('+4.3%') && crTiles.include
       `信用取引: 最新の買い方・売り方の評価損益率と信用倍率 (実際: ${crTiles.replace(/\s+/g, ' ').slice(0, 160)})`);
 check(crTiles.includes('200,000株') && crTiles.includes('2.00億円') && crTiles.includes('平均建値 1,000円'),
       '信用取引: 買い残の株数・金額・平均建値');
-check((await page.locator('.cr-chart svg').count()) === 4, '信用取引: 図は4枚（評価損益率・株数・金額・信用倍率）');
-check((await page.locator('.cr-chart polyline').count()) === 7, '信用取引: 線は7本（2・2・2・1）');
+check(crTiles.includes('1,110円') && crTiles.includes('2026-12-11 の終値'), '信用取引: 株価は日足の最新の日の終値');
+check((await page.locator('.cr-chart svg').count()) === 5, '信用取引: 図は5枚（株価・評価損益率・株数・金額・信用倍率）');
+check((await page.locator('.cr-chart').first().locator('figcaption').innerText()).includes('株価（日足）と平均建値'),
+      '信用取引: 一番上は株価（日足）と平均建値の図');
+check((await page.locator('.cr-candle').count()) === 45 && (await page.locator('.cr-candle-up').count()) > 0
+        && (await page.locator('.cr-candle-down').count()) > 0,
+      `信用取引: ローソク足は45本（陽線・陰線の両方） (実際: ${await page.locator('.cr-candle').count()})`);
+check((await page.locator('.cr-chart polyline').count()) === 9, '信用取引: 線は9本（平均建値2・評価損益率2・株数2・金額2・信用倍率1）');
 check((await page.locator('.cr-chart figcaption').allTextContents()).join('|').includes('倍・対数目盛り'),
       '信用取引: 信用倍率の図は対数目盛りと書く');
 const crReadout0 = await page.locator('.cr-readout').innerText();
-check(crReadout0.includes('2026-11-20') && crReadout0.includes('最新'), '信用取引: 何もしないときは最新の日の値を出す');
+check(crReadout0.includes('2026-12-10') && crReadout0.includes('最新の信用残') && crReadout0.includes('始'),
+      '信用取引: 何もしないときは最新の信用残の日の値（その日の株価も）を出す');
 await page.locator('.cr-charts').focus();
 await page.keyboard.press('ArrowLeft');
 const crReadout1 = await page.locator('.cr-readout').innerText();
-check(crReadout1.includes('2026-11-19') && !crReadout1.includes('最新'), '信用取引: 左の矢印キーで前の日に動く');
+check(crReadout1.includes('2026-12-09') && !crReadout1.includes('最新の信用残'), '信用取引: 左の矢印キーで前の日に動く');
+await page.keyboard.press('End');
+const crReadoutEnd = await page.locator('.cr-readout').innerText();
+check(crReadoutEnd.includes('2026-12-11') && crReadoutEnd.includes('まだ公表されていません'),
+      '信用取引: 株価の最新の日は信用残が未公表と出す');
 await page.keyboard.press('Home');
-check((await page.locator('.cr-readout').innerText()).includes('2026-09-25'), '信用取引: Home で最初の日（2026-09-25）');
-check((await page.locator('.cr-cross').count()) === 4, '信用取引: 選んだ日の縦線が4枚の図すべてに出る');
+check((await page.locator('.cr-readout').innerText()).includes('2026-10-12'), '信用取引: Home で直近2か月の最初の日（2026-10-12）');
+check((await page.locator('.cr-cross').count()) === 5, '信用取引: 選んだ日の縦線が5枚の図すべてに出る');
 const box = await page.locator('.cr-chart svg').first().boundingBox();
 await page.mouse.move(box.x + box.width - 100, box.y + box.height / 2);
-check(/2026-11-\d\d/.test(await page.locator('.cr-readout').innerText()), '信用取引: マウスを当てた位置の日の値を出す');
+check(/2026-1[12]-\d\d/.test(await page.locator('.cr-readout').innerText()), '信用取引: マウスを当てた位置の日の値を出す');
 await page.locator('.credit-view details summary').click();
-check((await page.locator('.cr-table tbody tr').count()) === 41, '信用取引: 表は基準日ごとに41行');
-check(((await page.locator('.cr-table tbody tr').first().textContent()) || '').includes('2026-11-20'), '信用取引: 表は新しい日が上');
+check((await page.locator('.cr-table tbody tr').count()) === 45, '信用取引: 表は日ごとに45行（直近2か月）');
+const crTop = (await page.locator('.cr-table tbody tr').first().textContent()) || '';
+check(crTop.includes('2026-12-11') && crTop.includes('未公表') && crTop.includes('1,110円'), '信用取引: 表は新しい日が上で、最新の日は株価だけ');
 await crSelect.selectOption({ label: '0002 テスト銘柄B' });
 const crTilesB = await page.locator('.cr-tiles').innerText();
 check(crTilesB.includes('-14.3%') && crTilesB.includes('売り残 0株'), `信用取引: B は買い方 -14.3%、売り残 0株は信用倍率を出さない (実際: ${crTilesB.replace(/\s+/g, ' ').slice(0, 160)})`);

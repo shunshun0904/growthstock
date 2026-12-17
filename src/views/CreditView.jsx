@@ -1,25 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  creditChoices, creditRows, creditStatus, finite, latestRow, linearTicks, logTicks, monthTicks, pct, priceText,
-  ratioText, sharesText, sharesUnit, tickText, yenText, yenUnit,
+  creditChoices, creditRows, creditStatus, creditTimeline, finite, latestRow, linearTicks, logTicks, monthTicks, pct,
+  priceText, ratioText, sharesText, sharesUnit, tickText, yenText, yenUnit,
 } from '../lib/credit.js';
 import { normalizeSupplyCode } from '../lib/supplyDemandData.js';
 
 /*
- * 信用取引タブ（運用者の依頼 2026-12-17。ブレイク予測の右）。候補ごとに、2026-09-25 からの日々の信用残（株数・金額）と、
- * 買い方・売り方の評価損益率・信用倍率の推移。データは stocks[].credit（scripts/credit_view.py。日次の更新で作る）。
- * 推定は無い（本物の公表値だけ）。予測モデルの学習・推論とは独立した表示。
+ * 信用取引タブ（運用者の依頼 2026-12-17。ブレイク予測の右）。候補ごとに、直近2か月の日足（ローソク足）と、日々の信用残
+ * （株数・金額）・買い方と売り方の評価損益率・信用倍率の推移。株価の図には買い・売りの平均建値の線を重ねる（同日の続きの依頼
+ * 「日次の株価自体も載せて欲しい」「直近2ヶ月のみで良い」→ 選択「ローソク足」「平均建値の線を重ねる」）。
+ * データは stocks[].credit（scripts/credit_view.py。日次の更新で作る）。推定は無い（本物の公表値だけ）。
+ * 予測モデルの学習・推論とは独立した表示。
  */
 
-// 2系列の区別の色（dataviz の検証済みの順。カード #141b2b で 3:1 以上・色覚の差 ΔE 26.8）。1系列は意味を持たない中立の色
+// 2系列の区別の色（dataviz の検証済みの順。カード #141b2b で 3:1 以上・色覚の差 ΔE 26.8）。1系列は意味を持たない中立の色。
+// ローソク足は色を使わない（陽線は白抜き・陰線は塗りつぶしの灰色。買い・売りの線の色と重ならない）
 const LONG = '#3987e5';
 const SHORT = '#d95926';
 const NEUTRAL = '#94a3b8';
 const H = 176;
+const H_PRICE = 236;
 
 const STATUS_TEXT = {
-  missing_balance: '2026-09-25 からの信用残がありません（信用取引の対象でない銘柄など）。',
-  missing_price: '株価を取得できていないため、評価損益率を出せません。',
+  missing_balance: '直近2か月の信用残がありません（信用取引の対象でない銘柄など）。',
+  missing_price: '株価を取得できていないため、表示できません。',
   error: '信用残のデータを作れませんでした（次の日次の更新で作り直します）。',
 };
 
@@ -60,22 +64,25 @@ function segments(points) {
   return { lines, dots };
 }
 
-function LineChart({ title, kind, scale = 'linear', include = [], series, rows, width, hover, onHover, reference }) {
+function LineChart({
+  title, kind, scale = 'linear', include = [], series, rows, width, hover, onHover, reference, candles, height = H,
+}) {
   const narrow = width < 520;
-  const m = { top: 12, right: narrow ? 14 : 92, bottom: 24, left: 56 };
+  const m = { top: 12, right: narrow ? 14 : 92, bottom: 24, left: kind === 'price' ? 64 : 56 };
   const n = rows.length;
   const plotW = Math.max(40, width - m.left - m.right);
   const x = (i) => m.left + (n <= 1 ? plotW / 2 : (i * plotW) / (n - 1));
-  const vals = series.flatMap((s) => rows.map(s.value)).filter((v) => finite(v) && (scale !== 'log' || v > 0));
+  const ok = (v) => finite(v) && (scale !== 'log' || v > 0);
+  const vals = series.flatMap((s) => rows.map(s.value)).filter(ok);
+  if (candles) rows.forEach((r) => { const c = candles(r); if (c) vals.push(c.high, c.low); });
   const axis = scale === 'log' ? logTicks(vals, { include }) : linearTicks(vals, { include });
   const unit = kind === 'shares' ? sharesUnit(axis.max) : kind === 'yen' ? yenUnit(axis.max) : null;
   const y = (v) => {
     const lo = scale === 'log' ? Math.log10(axis.min) : axis.min;
     const hi = scale === 'log' ? Math.log10(axis.max) : axis.max;
     const t = ((scale === 'log' ? Math.log10(v) : v) - lo) / (hi - lo || 1);
-    return H - m.bottom - t * (H - m.top - m.bottom);
+    return height - m.bottom - t * (height - m.top - m.bottom);
   };
-  const ok = (v) => finite(v) && (scale !== 'log' || v > 0);
   const drawn = series.map((s) => ({ ...s, ...segments(rows.map((r, i) => (ok(s.value(r)) ? [x(i), y(s.value(r))] : null))) }));
   // 右端の名前（2系列までは線の終わりに直接書く。近すぎれば上下に離す）
   const ends = narrow ? [] : series.map((s) => {
@@ -89,7 +96,8 @@ function LineChart({ title, kind, scale = 'linear', include = [], series, rows, 
     b.yy = mid + 7;
   }
   const ticksX = monthTicks(rows.map((r) => r.date));
-  const unitLabel = kind === 'pct' ? '%' : kind === 'ratio' ? '倍・対数目盛り' : unit?.label;
+  const unitLabel = kind === 'pct' ? '%' : kind === 'ratio' ? '倍・対数目盛り' : kind === 'price' ? '円' : unit?.label;
+  const bodyW = Math.max(1, Math.min(9, (plotW / Math.max(1, n)) * 0.62));
   const move = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
     if (!rect.width || !n) return;
@@ -101,13 +109,15 @@ function LineChart({ title, kind, scale = 'linear', include = [], series, rows, 
   return (
     <figure className="cr-chart">
       <figcaption>{title}<span className="cr-unit">（{unitLabel}）</span></figcaption>
-      <svg width={width} height={H} viewBox={`0 0 ${width} ${H}`} role="img"
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img"
         aria-label={`${title}の推移（${rows[0]?.date ?? ''}〜${rows[n - 1]?.date ?? ''}、${n}日）`}
         onPointerMove={move} onPointerDown={move} onPointerLeave={() => onHover(null)}>
         {axis.ticks.map((t) => (
           <g key={t}>
             <line className="cr-grid" x1={m.left} x2={m.left + plotW} y1={y(t)} y2={y(t)} />
-            <text className="cr-tick" x={m.left - 6} y={y(t) + 4} textAnchor="end">{tickText(t, kind, unit)}</text>
+            <text className="cr-tick" x={m.left - 6} y={y(t) + 4} textAnchor="end">
+              {kind === 'price' ? Number(t.toPrecision(8)).toLocaleString('ja-JP') : tickText(t, kind, unit)}
+            </text>
           </g>
         ))}
         {reference != null && ok(reference) && reference >= axis.min && reference <= axis.max && (
@@ -115,11 +125,24 @@ function LineChart({ title, kind, scale = 'linear', include = [], series, rows, 
         )}
         {ticksX.map((t) => (
           <g key={t.index}>
-            <line className="cr-xtick" x1={x(t.index)} x2={x(t.index)} y1={H - m.bottom} y2={H - m.bottom + 4} />
-            <text className="cr-tick" x={x(t.index)} y={H - 6} textAnchor="middle">{t.label}</text>
+            <line className="cr-xtick" x1={x(t.index)} x2={x(t.index)} y1={height - m.bottom} y2={height - m.bottom + 4} />
+            <text className="cr-tick" x={x(t.index)} y={height - 6} textAnchor="middle">{t.label}</text>
           </g>
         ))}
-        <line className="cr-axis" x1={m.left} x2={m.left + plotW} y1={H - m.bottom} y2={H - m.bottom} />
+        <line className="cr-axis" x1={m.left} x2={m.left + plotW} y1={height - m.bottom} y2={height - m.bottom} />
+        {candles && rows.map((r, i) => {
+          const c = candles(r);
+          if (!c) return null;
+          const up = c.close >= c.open;
+          const top = y(Math.max(c.open, c.close));
+          const bottom = y(Math.min(c.open, c.close));
+          return (
+            <g key={r.date} className={`cr-candle ${up ? 'cr-candle-up' : 'cr-candle-down'}`}>
+              <line x1={x(i)} x2={x(i)} y1={y(c.high)} y2={y(c.low)} />
+              <rect x={x(i) - bodyW / 2} y={top} width={bodyW} height={Math.max(1, bottom - top)} />
+            </g>
+          );
+        })}
         {drawn.map((s) => (
           <g key={s.key}>
             {s.lines.map((pts, k) => (
@@ -134,13 +157,13 @@ function LineChart({ title, kind, scale = 'linear', include = [], series, rows, 
         ))}
         {hv != null && (
           <g pointerEvents="none">
-            <line className="cr-cross" x1={x(hv)} x2={x(hv)} y1={m.top} y2={H - m.bottom} />
+            <line className="cr-cross" x1={x(hv)} x2={x(hv)} y1={m.top} y2={height - m.bottom} />
             {series.map((s) => ok(s.value(rows[hv])) && (
               <circle key={s.key} cx={x(hv)} cy={y(s.value(rows[hv]))} r="4.5" fill={s.color} stroke="var(--bg-card)" strokeWidth="2" />
             ))}
           </g>
         )}
-        <rect x={m.left} y={m.top} width={plotW} height={H - m.top - m.bottom} fill="transparent" />
+        <rect x={m.left} y={m.top} width={plotW} height={height - m.top - m.bottom} fill="transparent" />
       </svg>
     </figure>
   );
@@ -160,15 +183,22 @@ const tone = (v) => (finite(v) ? (v > 0 ? 'sd-profit' : v < 0 ? 'sd-loss' : '') 
 
 function Readout({ row, latest }) {
   if (!row) return <p className="cr-readout" aria-live="polite">図に指やマウスを当てるか、図を選んで左右の矢印キーで日を動かすと、その日の値を出します。</p>;
+  const c = row.credit;
+  const k = row.candle;
   return (
     <p className="cr-readout" aria-live="polite">
-      <b>{row.date}</b>{row.publishedOn ? `（公表 ${row.publishedOn}）` : ''}{latest ? ' 最新' : ''}：
-      <span className="cr-key" style={{ '--c': LONG }}>買い方 {pct(row.longPnl)}</span>
-      <span className="cr-key" style={{ '--c': SHORT }}>売り方 {pct(row.shortPnl)}</span>
-      <span>買い残 {sharesText(row.longShares)}・{yenText(row.longValue)}</span>
-      <span>売り残 {sharesText(row.shortShares)}・{yenText(row.shortValue)}</span>
-      <span>信用倍率 {ratioText(row.creditRatio)}</span>
-      <span>終値 {priceText(row.close)}{row.priceDate ? `（${row.priceDate}）` : ''}</span>
+      <b>{row.date}</b>{c?.publishedOn ? `（信用残の公表 ${c.publishedOn}）` : ''}{latest ? ' 最新の信用残' : ''}：
+      {k && <span>株価 始 {priceText(k.open)}・高 {priceText(k.high)}・安 {priceText(k.low)}・終 {priceText(k.close)}</span>}
+      {!k && c && <span>約定なし（評価損益率は {c.priceDate} の終値 {priceText(c.close)} で計算）</span>}
+      {c ? (
+        <>
+          <span className="cr-key" style={{ '--c': LONG }}>買い方 {pct(c.longPnl)}（平均建値 {priceText(c.longAvg)}）</span>
+          <span className="cr-key" style={{ '--c': SHORT }}>売り方 {pct(c.shortPnl)}（平均建値 {priceText(c.shortAvg)}）</span>
+          <span>買い残 {sharesText(c.longShares)}・{yenText(c.longValue)}</span>
+          <span>売り残 {sharesText(c.shortShares)}・{yenText(c.shortValue)}</span>
+          <span>信用倍率 {ratioText(c.creditRatio)}</span>
+        </>
+      ) : <span>この日の信用残はまだ公表されていません（公表は翌営業日）</span>}
     </p>
   );
 }
@@ -183,47 +213,55 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
   const stock = choices.find((s) => s.id === selectedId)
     || (selectedCode && choices.find((s) => normalizeSupplyCode(s.jqCode || s.code) === selectedCode))
     || choices.find((s) => creditStatus(s) === 'ok') || choices[0];
-  const rows = useMemo(() => creditRows(stock?.credit), [stock]);
+  const credits = useMemo(() => creditRows(stock?.credit), [stock]);
+  const timeline = useMemo(() => creditTimeline(stock?.credit), [stock]);
   useEffect(() => setHover(null), [stock?.id]);
-  const latest = latestRow(rows);
+  const latest = latestRow(credits);
+  const latestIndex = latest ? timeline.findIndex((r) => r.date === latest.date) : timeline.length - 1;
+  const lastCandle = [...timeline].reverse().find((r) => r.candle)?.candle;
   const filtered = choices.filter((s) => `${s.code} ${s.name}`.toLowerCase().includes(search.trim().toLowerCase()));
   const options = stock && !filtered.includes(stock) ? [stock, ...filtered] : filtered;
   const ready = choices.filter((s) => creditStatus(s) === 'ok').length;
   const label = (s) => (creditStatus(s) === 'ok' ? '' : '（信用残のデータなし）');
-  const hoverRow = hover != null ? rows[hover] : null;
+  const shown = hover != null ? timeline[hover] : timeline[latestIndex];
   const onKey = (e) => {
-    if (!rows.length) return;
-    const last = rows.length - 1;
-    const cur = hover ?? last;
+    if (!timeline.length) return;
+    const last = timeline.length - 1;
+    const cur = hover ?? latestIndex;
     const next = { ArrowLeft: cur - 1, ArrowRight: cur + 1, Home: 0, End: last }[e.key];
     if (next === undefined) return;
     e.preventDefault();
     setHover(Math.max(0, Math.min(last, next)));
   };
+  const v = (key) => (r) => r.credit?.[key];
+  const priceSeries = [
+    { key: 'long', label: '買い建値', color: LONG, value: v('longAvg') },
+    { key: 'short', label: '売り建値', color: SHORT, value: v('shortAvg') },
+  ];
   const pnlSeries = [
-    { key: 'long', label: '買い方', color: LONG, value: (r) => r.longPnl },
-    { key: 'short', label: '売り方', color: SHORT, value: (r) => r.shortPnl },
+    { key: 'long', label: '買い方', color: LONG, value: v('longPnl') },
+    { key: 'short', label: '売り方', color: SHORT, value: v('shortPnl') },
   ];
   const sharesSeries = [
-    { key: 'long', label: '買い残', color: LONG, value: (r) => r.longShares },
-    { key: 'short', label: '売り残', color: SHORT, value: (r) => r.shortShares },
+    { key: 'long', label: '買い残', color: LONG, value: v('longShares') },
+    { key: 'short', label: '売り残', color: SHORT, value: v('shortShares') },
   ];
   const valueSeries = [
-    { key: 'long', label: '買い残', color: LONG, value: (r) => r.longValue },
-    { key: 'short', label: '売り残', color: SHORT, value: (r) => r.shortValue },
+    { key: 'long', label: '買い残', color: LONG, value: v('longValue') },
+    { key: 'short', label: '売り残', color: SHORT, value: v('shortValue') },
   ];
-  const ratioSeries = [{ key: 'ratio', label: '信用倍率', color: NEUTRAL, value: (r) => r.creditRatio }];
-  const common = { rows, width, hover, onHover: setHover };
+  const ratioSeries = [{ key: 'ratio', label: '信用倍率', color: NEUTRAL, value: v('creditRatio') }];
+  const common = { rows: timeline, width, hover, onHover: setHover };
 
   return (
     <div className="credit-view">
       <section className="card">
         <div className="card-head">
-          <h2>信用取引 <span className="cr-badge">日次・公表値</span></h2>
+          <h2>信用取引 <span className="cr-badge">日次・公表値・直近2か月</span></h2>
           <span className="sub">データあり {ready}銘柄</span>
         </div>
         <p className="cr-intro">
-          候補ごとに、2026-09-25 申込分からの日々の信用残（基準日ごと。公表は翌営業日）と、そこから出す買い方・売り方の評価損益率・信用倍率の推移です。推定は使っていません。
+          候補ごとに、直近2か月の日足（ローソク足）と、日々の信用残（基準日ごと。公表は翌営業日）から出す買い方・売り方の評価損益率・信用倍率の推移です。推定は使っていません。
         </p>
         <div className="sd-controls">
           <label>銘柄を検索<input aria-label="信用取引の銘柄検索" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="証券コード・銘柄名" /></label>
@@ -237,7 +275,7 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
 
       {!stock ? (
         <section className="card" role="status"><p>銘柄がありません。</p></section>
-      ) : !rows.length ? (
+      ) : !credits.length ? (
         <section className="card" role="status">
           <h3>{stock.code} {stock.name}</h3>
           <p>{STATUS_TEXT[creditStatus(stock)] || 'この銘柄の信用残のデータはまだありません（毎日の更新で作ります）。'}</p>
@@ -247,7 +285,7 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
           <section className="card">
             <div className="card-head">
               <h2>{stock.code} {stock.name}</h2>
-              <span className="sub">基準日 {latest?.date}{latest?.publishedOn ? `（公表 ${latest.publishedOn}）` : ''}</span>
+              <span className="sub">信用残の基準日 {latest?.date}{latest?.publishedOn ? `（公表 ${latest.publishedOn}）` : ''}</span>
             </div>
             <div className="cr-tiles">
               <Tile label="買い方の評価損益率" value={pct(latest?.longPnl)} tone={tone(latest?.longPnl)}
@@ -258,23 +296,26 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
                 sub={finite(latest?.shortShares) && latest.shortShares === 0 ? '売り残 0株' : null} />
               <Tile label="買い残" value={sharesText(latest?.longShares)} sub={yenText(latest?.longValue)} />
               <Tile label="売り残" value={sharesText(latest?.shortShares)} sub={yenText(latest?.shortValue)} />
-              <Tile label="終値" value={priceText(latest?.close)} sub={latest?.priceDate ? `${latest.priceDate} の終値（基準日は約定なし）` : `${latest?.date} の終値`} />
+              <Tile label="株価（終値）" value={priceText(lastCandle?.close)} sub={lastCandle ? `${lastCandle.date} の終値` : null} />
             </div>
           </section>
 
           <section className="card">
             <div className="card-head">
               <h2>推移</h2>
-              <span className="sub">{rows[0].date} 〜 {rows[rows.length - 1].date}（{rows.length}日）</span>
+              <span className="sub">{timeline[0].date} 〜 {timeline[timeline.length - 1].date}（{timeline.length}日）</span>
             </div>
             <div className="cr-legend" aria-hidden="true">
-              <span className="cr-key" style={{ '--c': LONG }}>買い（買い方・買い残）</span>
-              <span className="cr-key" style={{ '--c': SHORT }}>売り（売り方・売り残）</span>
+              <span className="cr-key cr-key-candle">株価（ローソク足。白抜きは上げた日）</span>
+              <span className="cr-key" style={{ '--c': LONG }}>買い（平均建値・買い方・買い残）</span>
+              <span className="cr-key" style={{ '--c': SHORT }}>売り（平均建値・売り方・売り残）</span>
               <span className="cr-key" style={{ '--c': NEUTRAL }}>信用倍率</span>
             </div>
-            <Readout row={hoverRow || latest} latest={!hoverRow} />
+            <Readout row={shown} latest={hover == null} />
             <div className="cr-charts" ref={chartsRef} tabIndex={0} role="group" onKeyDown={onKey}
               aria-label="信用取引の推移の図。左右の矢印キーで日を動かします">
+              <LineChart title="株価（日足）と平均建値" kind="price" height={H_PRICE} series={priceSeries}
+                candles={(r) => r.candle} {...common} />
               <LineChart title="評価損益率" kind="pct" include={[0]} reference={0} series={pnlSeries} {...common} />
               <LineChart title="信用残の株数" kind="shares" include={[0]} series={sharesSeries} {...common} />
               <LineChart title="信用残の金額（約定代金）" kind="yen" include={[0]} series={valueSeries} {...common} />
@@ -282,23 +323,30 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
                 series={ratioSeries} {...common} />
             </div>
             <details className="sd-table">
-              <summary>基準日ごとの値を表で見る</summary>
+              <summary>日ごとの値を表で見る</summary>
               <div className="table-scroll">
                 <table className="cr-table">
                   <thead><tr>
-                    <th>基準日</th><th>公表日</th><th>終値</th><th>買い方の評価損益率</th><th>売り方の評価損益率</th><th>信用倍率</th>
+                    <th>日付</th><th>始値</th><th>高値</th><th>安値</th><th>終値</th><th>信用残の公表日</th>
+                    <th>買い方の評価損益率</th><th>売り方の評価損益率</th><th>信用倍率</th>
                     <th>買い残（株）</th><th>買い残（金額）</th><th>売り残（株）</th><th>売り残（金額）</th>
                   </tr></thead>
                   <tbody>
-                    {[...rows].reverse().map((r) => (
-                      <tr key={r.date}>
-                        <td>{r.date}</td><td>{r.publishedOn || '—'}</td>
-                        <td>{priceText(r.close)}{r.priceDate ? `（${r.priceDate}）` : ''}</td>
-                        <td>{pct(r.longPnl)}</td><td>{pct(r.shortPnl)}</td><td>{ratioText(r.creditRatio)}</td>
-                        <td>{sharesText(r.longShares)}</td><td>{yenText(r.longValue)}</td>
-                        <td>{sharesText(r.shortShares)}</td><td>{yenText(r.shortValue)}</td>
-                      </tr>
-                    ))}
+                    {[...timeline].reverse().map((r) => {
+                      const c = r.credit;
+                      const k = r.candle;
+                      return (
+                        <tr key={r.date}>
+                          <td>{r.date}</td>
+                          <td>{priceText(k?.open)}</td><td>{priceText(k?.high)}</td><td>{priceText(k?.low)}</td>
+                          <td>{k ? priceText(k.close) : c?.priceDate ? `約定なし（${c.priceDate} ${priceText(c.close)}）` : '—'}</td>
+                          <td>{c ? (c.publishedOn || '—') : '未公表'}</td>
+                          <td>{pct(c?.longPnl)}</td><td>{pct(c?.shortPnl)}</td><td>{ratioText(c?.creditRatio)}</td>
+                          <td>{sharesText(c?.longShares)}</td><td>{yenText(c?.longValue)}</td>
+                          <td>{sharesText(c?.shortShares)}</td><td>{yenText(c?.shortValue)}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -309,10 +357,11 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
 
       <section className="card cr-method">
         <h3>見かたと計算</h3>
+        <p>出すのは直近2か月（株価の最新日の2か月前の同じ日より後）です。株価の図は日足のローソク足（白抜きは終値が始値以上の日、塗りつぶしは下げた日）で、青・橙の線は買い・売りの平均建値です。株価と平均建値の差が評価損益率になります。</p>
         <p>買い方の評価損益率 ＝ 終値 ÷ 買いの平均建値 − 1、売り方の評価損益率 ＝ 1 − 終値 ÷ 売りの平均建値。平均建値は信用残の金額 ÷ 株数で、終値は基準日の終値（その日に約定が無ければ直前の終値。表に日付を添える）です。</p>
-        <p>信用残の金額は建てたときの約定代金で、日々の値洗いはしません。評価損益率に手数料・金利・貸株料・逆日歩は入っていません。制度信用と一般信用の合計です。</p>
-        <p>株数と終値は、株式分割・併合をそろえて最新の株価の日の単位で表示します（損益率・信用倍率は単位によりません）。売り残が 0 株の日は、売り方の評価損益率と信用倍率を出しません。信用倍率の図は、桁が大きく動くので対数目盛りです。</p>
-        <p>2026-09-25 申込分から信用残が日次になり、金額が公表されるようになりました。それより前（週次・金額なし）は出していません。予測モデルの学習・推論とは独立した表示です。</p>
+        <p>信用残の金額は建てたときの約定代金で、日々の値洗いはしません。評価損益率に手数料・金利・貸株料・逆日歩は入っていません。制度信用と一般信用の合計です。信用残の公表は基準日の翌営業日なので、最新の株価の日の信用残はまだありません。</p>
+        <p>値段と株数は、株式分割・併合をそろえて最新の株価の日の単位で表示します（損益率・信用倍率は単位によりません）。売り残が 0 株の日は、売り方の評価損益率と信用倍率を出しません。信用倍率の図は、桁が大きく動くので対数目盛りです。</p>
+        <p>信用残の金額は 2026-09-25 申込分から公表されています。予測モデルの学習・推論とは独立した表示です。</p>
         <p>出典：<a href="https://jpx-jquants.com/ja/spec/mkt-margin-int" target="_blank" rel="noreferrer">J-Quants 信用取引残高</a>・日次株価。</p>
       </section>
     </div>

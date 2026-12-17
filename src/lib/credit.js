@@ -22,6 +22,31 @@ export function creditRows(credit) {
     }));
 }
 
+/** stocks[].credit の日足（priceColumns + prices）を、日付の古い順のオブジェクトにする。値段の欠けた日は落とす */
+export function creditPrices(credit) {
+  if (!credit || !Array.isArray(credit.prices) || !Array.isArray(credit.priceColumns)) return [];
+  const cols = credit.priceColumns;
+  return credit.prices
+    .map((r) => Object.fromEntries(cols.map((c, i) => [c, Array.isArray(r) ? (r[i] ?? null) : null])))
+    .filter((r) => typeof r.date === 'string' && ['open', 'high', 'low', 'close'].every((k) => finite(r[k]) && r[k] > 0))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * 図と表の日付の軸（日足の日と信用残の基準日を合わせた1本）。行は { date, candle, credit }。
+ * 最新の日は日足だけ（信用残は翌営業日に公表）、約定の無い日は信用残だけ、になることがある。
+ */
+export function creditTimeline(credit) {
+  const byDate = new Map();
+  const at = (date) => {
+    if (!byDate.has(date)) byDate.set(date, { date, candle: null, credit: null });
+    return byDate.get(date);
+  };
+  for (const p of creditPrices(credit)) at(p.date).candle = p;
+  for (const r of creditRows(credit)) at(r.date).credit = r;
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
 export const creditStatus = (stock) => stock?.credit?.status ?? null;
 
 /** 選べる銘柄（画面の銘柄と予測の候補。同じ番号は信用残のデータがある方）。番号の順 */

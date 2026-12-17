@@ -15,11 +15,16 @@ J-Quants の信用取引残高（/markets/margin-interest）は 2026-09-25 申�
 株数・終値は株価の最新日の単位にそろえる（J-Quants の AdjFactor。株数は遡及して直さないため、分割の前の日は株数 ÷ G・
 終値 × G。G = その日より後の AdjFactor の積）。損益率と信用倍率は単位によらない。金額は円のまま。
 
+運用者の依頼（2026-12-17 の続き）「信用データのタブに日次の株価自体も載せて欲しいのと、そのタブのデータは直近2ヶ月のみで良いです」→
+選択「ローソク足」「平均建値の線を重ねる」。日足（始値・高値・安値・終値。最新日の単位）を prices に足し、信用残の行も日足も、
+株価の最新日の2か月前の同じ日より後だけを載せる（WINDOW_MONTHS）。
+
 stdlib only（日次の scripts/jquants_data_fetcher.py から呼ぶ）。
 """
 from __future__ import annotations
 
 import bisect
+import calendar
 import math
 
 from supply_demand import DAILY_MARGIN_START
@@ -28,6 +33,20 @@ SCHEMA_VERSION = 1
 #: rows の並び（行ごとに配列で持つ。列名を行ごとに書かないぶん stocks.json が小さい）
 COLUMNS = ("date", "publishedOn", "priceDate", "close", "longShares", "longValue", "shortShares", "shortValue",
            "longPnl", "shortPnl", "creditRatio")
+#: prices の並び（日足。最新日の単位にそろえた値段）
+PRICE_COLUMNS = ("date", "open", "high", "low", "close")
+#: 載せる期間（株価の最新日の何か月前の同じ日より後か）
+WINDOW_MONTHS = 2
+
+
+def months_before(day, months):
+    """'YYYY-MM-DD' の months か月前の同じ日（その月に無ければ月末）。"""
+    y, m, d = (int(x) for x in str(day)[:10].split("-"))
+    m -= months
+    while m <= 0:
+        m += 12
+        y -= 1
+    return f"{y:04d}-{m:02d}-{min(d, calendar.monthrange(y, m)[1]):02d}"
 
 
 def _num(value):
@@ -54,17 +73,20 @@ def _round(value, digits):
     return int(round(value)) if digits == 0 else round(value, digits)
 
 
-def build_credit_view(quotes, margin_rows, start=DAILY_MARGIN_START):
+def build_credit_view(quotes, margin_rows, start=DAILY_MARGIN_START, months=WINDOW_MONTHS):
     """
-    quotes: 日足（Date・C・AdjFactor）、margin_rows: 信用残の応答の行（Date・PubDate・LongVol・ShrtVol・LongVal・ShrtVal）。
+    quotes: 日足（Date・O・H・L・C・AdjFactor）、margin_rows: 信用残の応答の行（Date・PubDate・LongVol・ShrtVol・LongVal・ShrtVal）。
     start より前の行（週次。金額が無い）と、日足の最新日より後の行は使わない。同じ基準日の行が2つあれば公表日の新しい方。
+    載せるのは、日足の最新日の months か月前の同じ日（windowAfter）より後の日だけ（信用残の行も日足も）。
 
-    返す: status（ok / missing_price / missing_balance）・start・asOf（最後の基準日）・shareBasisDate（株数と終値の単位の日）・
-    columns・rows（基準日の古い順）。損益率は割合（0.05 = +5%）。
+    返す: status（ok / missing_price / missing_balance）・start・windowMonths・windowAfter・asOf（最後の基準日）・
+    priceAsOf（最後の日足）・shareBasisDate（株数と値段の単位の日）・columns・rows（基準日の古い順）・priceColumns・prices
+    （約定のあった日の日足。古い順）。損益率は割合（0.05 = +5%）。
     """
     bars = sorted((q for q in quotes or [] if q.get("Date")), key=lambda q: str(q["Date"])[:10])
-    out = {"schemaVersion": SCHEMA_VERSION, "status": "missing_price", "start": start, "asOf": None,
-           "shareBasisDate": None, "columns": list(COLUMNS), "rows": []}
+    out = {"schemaVersion": SCHEMA_VERSION, "status": "missing_price", "start": start, "windowMonths": months,
+           "windowAfter": None, "asOf": None, "priceAsOf": None, "shareBasisDate": None,
+           "columns": list(COLUMNS), "rows": [], "priceColumns": list(PRICE_COLUMNS), "prices": []}
     dates = [str(q["Date"])[:10] for q in bars]
     closes = [(d, _positive(q.get("C"))) for d, q in zip(dates, bars)]
     closes = [(d, c) for d, c in closes if c is not None]
@@ -80,11 +102,26 @@ def build_credit_view(quotes, margin_rows, start=DAILY_MARGIN_START):
     def later_factor(day):
         return suffix[bisect.bisect_right(dates, day)]
 
+    window_after = months_before(dates[-1], months)
+    out["windowAfter"] = window_after
+    prices = []
+    for day, q in zip(dates, bars):
+        c = _positive(q.get("C"))
+        if day <= window_after or c is None:
+            continue
+        o = _positive(q.get("O")) or c
+        h = max(_positive(q.get("H")) or c, o, c)
+        lo = min(_positive(q.get("L")) or c, o, c)
+        g = later_factor(day)
+        prices.append([day, _round(o * g, 2), _round(h * g, 2), _round(lo * g, 2), _round(c * g, 2)])
+    out["prices"] = prices
+    out["priceAsOf"] = prices[-1][0] if prices else None
+
     close_dates = [d for d, _ in closes]
     by_date = {}
     for r in margin_rows or []:
         day = str(r.get("Date") or "")[:10]
-        if not day or day < start or day > dates[-1]:
+        if not day or day < start or day <= window_after or day > dates[-1]:
             continue
         prev = by_date.get(day)
         if prev is None or str(r.get("PubDate") or "") >= str(prev.get("PubDate") or ""):

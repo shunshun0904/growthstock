@@ -124,6 +124,81 @@ class CreditView(unittest.TestCase):
         self.assertEqual(v["columns"], list(CV.COLUMNS))
 
 
+def daily_bars(start, end, price=lambda i: 100.0 + i, factors=None, skip=()):
+    """平日の日足（O・H・L・C）。skip の日は約定なし（値段が無い）。"""
+    import datetime as dt
+    out, cur, i = [], dt.date.fromisoformat(start), 0
+    while cur <= dt.date.fromisoformat(end):
+        if cur.weekday() < 5:
+            day = cur.isoformat()
+            p = None if day in skip else price(i)
+            out.append({"Date": day, "Code": "99990", "O": p and p - 1, "H": p and p + 2, "L": p and p - 3, "C": p,
+                        "AdjFactor": (factors or {}).get(day, 1.0)})
+            i += 1
+        cur += dt.timedelta(days=1)
+    return out
+
+
+class WindowAndPrices(unittest.TestCase):
+    """運用者の依頼（2026-12-17 の続き）: 日次の株価も載せる・データは直近2ヶ月だけ。"""
+
+    def test_months_before_keeps_the_day_or_uses_the_month_end(self):
+        self.assertEqual(CV.months_before("2026-12-17", 2), "2026-10-17")
+        self.assertEqual(CV.months_before("2026-12-31", 2), "2026-10-31")
+        self.assertEqual(CV.months_before("2027-04-30", 2), "2027-02-28")
+        self.assertEqual(CV.months_before("2026-01-15", 2), "2025-11-15")
+
+    def test_only_the_last_two_months_are_kept(self):
+        q = daily_bars("2026-09-25", "2026-12-17")
+        m = [margin(r["Date"], 1000, 100_000) for r in q[:-1]]          # 最新の日の信用残はまだ公表されていない
+        v = CV.build_credit_view(q, m)
+        self.assertEqual(v["windowAfter"], "2026-10-17")
+        days = [r[0] for r in v["rows"]]
+        self.assertEqual(days[0], "2026-10-19")                         # 10/17 は土曜・より後の最初の平日
+        self.assertEqual(days[-1], "2026-12-16")
+        prices = [dict(zip(v["priceColumns"], r)) for r in v["prices"]]
+        self.assertEqual(prices[0]["date"], "2026-10-19")
+        self.assertEqual(prices[-1]["date"], "2026-12-17")
+        self.assertEqual(v["priceAsOf"], "2026-12-17")
+        self.assertEqual(v["asOf"], "2026-12-16")
+        self.assertTrue(all(d > "2026-10-17" for d in days))
+
+    def test_boundary_day_is_excluded(self):
+        q = daily_bars("2026-10-15", "2026-12-16")                     # 2か月前の同じ日 = 10/16（金）
+        v = CV.build_credit_view(q, [margin("2026-10-16", 1, 100), margin("2026-10-19", 1, 100)])
+        self.assertEqual(v["windowAfter"], "2026-10-16")
+        self.assertEqual([r[0] for r in v["rows"]], ["2026-10-19"])
+        self.assertEqual(v["prices"][0][0], "2026-10-19")
+
+    def test_prices_are_on_the_latest_basis_and_match_the_close_used_for_pnl(self):
+        q = daily_bars("2026-11-02", "2026-11-13", factors={"2026-11-09": 0.5})
+        m = [margin("2026-11-04", 1000, 100_000), margin("2026-11-10", 2000, 100_000)]
+        v = CV.build_credit_view(q, m)
+        prices = {r[0]: dict(zip(v["priceColumns"], r)) for r in v["prices"]}
+        rows = {r["date"]: r for r in as_dicts(v)}
+        raw = {r["Date"]: r for r in q}
+        p = prices["2026-11-04"]                                       # 分割の前の日は値段 × 0.5
+        self.assertAlmostEqual(p["close"], raw["2026-11-04"]["C"] * 0.5)
+        self.assertAlmostEqual(p["high"], raw["2026-11-04"]["H"] * 0.5)
+        self.assertAlmostEqual(prices["2026-11-10"]["close"], raw["2026-11-10"]["C"])
+        for day in ("2026-11-04", "2026-11-10"):
+            self.assertAlmostEqual(prices[day]["close"], rows[day]["close"])
+        for r in prices.values():
+            self.assertLessEqual(r["low"], min(r["open"], r["close"]))
+            self.assertGreaterEqual(r["high"], max(r["open"], r["close"]))
+
+    def test_days_without_a_trade_have_no_candle(self):
+        q = daily_bars("2026-11-02", "2026-11-06", skip={"2026-11-04"})
+        v = CV.build_credit_view(q, [margin("2026-11-04", 1000, 100_000)])
+        self.assertNotIn("2026-11-04", [r[0] for r in v["prices"]])
+        self.assertEqual(as_dicts(v)[0]["priceDate"], "2026-11-03")
+
+    def test_prices_are_kept_even_without_balances(self):
+        v = CV.build_credit_view(daily_bars("2026-11-02", "2026-11-06"), [])
+        self.assertEqual(v["status"], "missing_balance")
+        self.assertEqual(len(v["prices"]), 5)
+
+
 class FetcherIntegration(unittest.TestCase):
     """日次の取り込み（scripts/jquants_data_fetcher.build_stock）が、API の呼び出しを増やさずに stocks[].credit を作る。"""
 

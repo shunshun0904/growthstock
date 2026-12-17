@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  creditChoices, creditRows, latestRow, linearTicks, logTicks, monthTicks, niceStep, pct, ratioText, sharesUnit,
-  tickText, yenText, yenUnit,
+  creditChoices, creditPrices, creditRows, creditTimeline, latestRow, linearTicks, logTicks, monthTicks, niceStep, pct,
+  ratioText, sharesUnit, tickText, yenText, yenUnit,
 } from '../src/lib/credit.js';
 
 const COLUMNS = ['date', 'publishedOn', 'priceDate', 'close', 'longShares', 'longValue', 'shortShares', 'shortValue',
@@ -93,4 +93,29 @@ test('units and text never turn missing values into zero', () => {
   assert.equal(tickText(0.1, 'pct'), '+10%');
   assert.equal(tickText(-0.05, 'pct'), '-5%');
   assert.equal(tickText(20000, 'shares', { div: 1e4 }), '2');
+});
+
+const PRICE_COLUMNS = ['date', 'open', 'high', 'low', 'close'];
+
+test('daily candles are read in date order and broken ones are dropped', () => {
+  const prices = creditPrices({ priceColumns: PRICE_COLUMNS, prices: [
+    ['2026-12-11', 101, 105, 99, 104], ['2026-12-10', 100, 102, 98, 99], ['2026-12-09', null, 1, 1, 1], 'x',
+  ] });
+  assert.deepEqual(prices.map((p) => p.date), ['2026-12-10', '2026-12-11']);
+  assert.deepEqual(creditPrices({}), []);
+});
+
+test('the timeline joins candles and balances by date; the newest day can be price only', () => {
+  const t = creditTimeline({
+    status: 'ok', columns: COLUMNS, priceColumns: PRICE_COLUMNS,
+    rows: [['2026-12-09', '2026-12-10', '2026-12-08', 99, 1000, 100000, 0, 0, -0.01, null, null],
+      ['2026-12-10', '2026-12-11', null, 99, 1000, 100000, 0, 0, -0.01, null, null]],
+    prices: [['2026-12-08', 100, 101, 98, 99], ['2026-12-10', 100, 102, 98, 99], ['2026-12-11', 99, 105, 99, 104]],
+  });
+  assert.deepEqual(t.map((r) => r.date), ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']);
+  assert.equal(t[1].candle, null);                 // 約定なしの日は信用残だけ
+  assert.equal(t[1].credit.priceDate, '2026-12-08');
+  assert.equal(t[3].credit, null);                 // 最新の日の信用残はまだ公表されていない
+  assert.equal(t[3].candle.close, 104);
+  assert.equal(t[0].credit, null);
 });

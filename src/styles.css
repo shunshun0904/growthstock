@@ -110,6 +110,11 @@
 .cr-cross { stroke: var(--text-dim); stroke-width: 1; stroke-dasharray: 3 3; }
 .cr-tick { fill: var(--text-dim); font-size: 11px; font-family: var(--mono); }
 .cr-end { fill: var(--text); font-size: 11.5px; }
+/* ローソク足（色を使わない。陽線は白抜き・陰線は塗りつぶし。カード #141b2b で 3:1 以上） */
+.cr-candle line { stroke: #aeb8c7; stroke-width: 1; }
+.cr-candle-up rect { fill: var(--bg-card); stroke: #c8d0dc; stroke-width: 1.2; }
+.cr-candle-down rect { fill: #6b778a; stroke: #6b778a; stroke-width: 1; }
+.cr-key-candle::before { width: 8px; height: 12px; border: 1.2px solid #c8d0dc; background: transparent; border-radius: 1px; }
 .cr-table { font-variant-numeric: tabular-nums; }
 .cr-table th, .cr-table td { white-space: nowrap; }
 
