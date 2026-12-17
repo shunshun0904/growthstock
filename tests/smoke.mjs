@@ -428,10 +428,16 @@ check(crTiles.includes('200,000株') && crTiles.includes('2.00億円') && crTile
 check(crTiles.includes('1,110円') && crTiles.includes('2026-12-11 の終値'), '信用取引: 株価は日足の最新の日の終値');
 check(crTiles.includes('売り残の前日比') && crTiles.includes('+0.7%') && crTiles.includes('前の基準日 2026-12-09 から'),
       `信用取引: 売り残の前日比（前の基準日からの増減率。実験155） (実際: ${crTiles.replace(/\s+/g, ' ').slice(0, 200)})`);
-check((await page.locator('.cr-chart svg').count()) === 6, '信用取引: 図は6枚（株価・評価損益率・株数・売り残の前日比・金額・信用倍率）');
+// 運用者の依頼 2026-12-18「信用取引タブの2,3,5番目のグラフは不要なので消してください」: 評価損益率・株数・金額の図を外した
+// （値はタイル・読み取りの行・表に残す）
+const crCaptions = await page.locator('.cr-chart figcaption').allTextContents();
+check((await page.locator('.cr-chart svg').count()) === 3, `信用取引: 図は3枚（株価と平均建値・売り残の前日比・信用倍率） (実際: ${crCaptions.join(' / ')})`);
+check(!crCaptions.some((t) => /^評価損益率|^信用残の株数|^信用残の金額/.test(t)), '信用取引: 評価損益率・株数・金額の図は出さない');
+check(crTiles.includes('買い方の評価損益率') && crTiles.includes('買い残') && crTiles.includes('2.00億円'),
+      '信用取引: 外した図の値（評価損益率・株数・金額）はタイルに残す');
 // 運用者の依頼 2026-12-17「有意差ありと出た2つの変数の推移のグラフを載せて」「推移のグラフは全部、株価と重ねて」→ 選択「右に株価の目盛り」「棒」
-check((await page.locator('.cr-price-line').count()) === 5 && (await page.locator('.cr-price .cr-tick-price').count()) >= 10,
-      `信用取引: 2枚目からの5枚に株価の線と右の目盛り (実際: 線 ${await page.locator('.cr-price-line').count()})`);
+check((await page.locator('.cr-price-line').count()) === 2 && (await page.locator('.cr-price .cr-tick-price').count()) >= 4,
+      `信用取引: 2枚目からの2枚に株価の線と右の目盛り (実際: 線 ${await page.locator('.cr-price-line').count()})`);
 check((await page.locator('.cr-bar').count()) === 43 && (await page.locator('.cr-bar-cut').count()) === 0,
       `信用取引: 売り残の前日比は棒（最初の日は前が無いので43本。目盛りの外は無い） (実際: ${await page.locator('.cr-bar').count()})`);
 const crFlags = await page.locator('.cr-chart figcaption .cr-flag').allTextContents();
@@ -443,7 +449,7 @@ check((await page.locator('.cr-chart').first().locator('figcaption').innerText()
 check((await page.locator('.cr-candle').count()) === 45 && (await page.locator('.cr-candle-up').count()) > 0
         && (await page.locator('.cr-candle-down').count()) > 0,
       `信用取引: ローソク足は45本（陽線・陰線の両方） (実際: ${await page.locator('.cr-candle').count()})`);
-check((await page.locator('.cr-chart polyline:not(.cr-price-line)').count()) === 9, '信用取引: 株価のほかの線は9本（平均建値2・評価損益率2・株数2・金額2・信用倍率1）');
+check((await page.locator('.cr-chart polyline:not(.cr-price-line)').count()) === 3, '信用取引: 株価のほかの線は3本（平均建値2・信用倍率1）');
 check((await page.locator('.cr-chart figcaption').allTextContents()).join('|').includes('倍・対数目盛り'),
       '信用取引: 信用倍率の図は対数目盛りと書く');
 const crReadout0 = await page.locator('.cr-readout').innerText();
@@ -460,7 +466,7 @@ check(crReadoutEnd.includes('2026-12-11') && crReadoutEnd.includes('まだ公表
       '信用取引: 株価の最新の日は信用残が未公表と出す');
 await page.keyboard.press('Home');
 check((await page.locator('.cr-readout').innerText()).includes('2026-10-12'), '信用取引: Home で直近2か月の最初の日（2026-10-12）');
-check((await page.locator('.cr-cross').count()) === 6, '信用取引: 選んだ日の縦線が6枚の図すべてに出る');
+check((await page.locator('.cr-cross').count()) === 3, '信用取引: 選んだ日の縦線が3枚の図すべてに出る');
 const box = await page.locator('.cr-chart svg').first().boundingBox();
 await page.mouse.move(box.x + box.width - 100, box.y + box.height / 2);
 check(/2026-1[12]-\d\d/.test(await page.locator('.cr-readout').innerText()), '信用取引: マウスを当てた位置の日の値を出す');

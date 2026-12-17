@@ -12,6 +12,8 @@ import { fmtDate } from '../lib/format.js';
  * 実験155（docs/MODEL_ADOPTION_RULES.md §130-1）の後、運用者の依頼「有意差ありと出た2つの変数の推移のグラフを載せて」
  * 「推移のグラフは全部、株価と重ねて」→ 選択「右に株価の目盛り」「棒」: 売り残の前日比の棒の図を足し、2枚目からの図すべてに
  * 株価（終値）の灰色の線を右の目盛りで重ねる。
+ * 運用者の依頼（2026-12-18）「信用取引タブの2,3,5番目のグラフは不要なので消してください」: 評価損益率・信用残の株数・信用残の
+ * 金額の図を外した（図は 株価と平均建値・売り残の前日比・信用倍率 の3枚。外した値はタイル・読み取りの行・表に残す）。
  * 銘柄の並び（運用者の依頼 2026-12-17「推論対象銘柄かつブレイク予測タブのランキング順のほうが実用的です。（上のほうが最近に
  * 予測された銘柄）」→ 選択「予測日ごとに順位を添える」）: ブレイク予測の候補だけを、予測日の新しい順・同じ日の中はブレイク予測の
  * 一覧の順に並べ、プルダウンは予測日ごとの見出しの下に「n位 コード 銘柄名」で出す（src/lib/credit.js の creditChoices）。
@@ -294,18 +296,6 @@ export default function CreditView({ stocks = [], candidates = [], onSelect }) {
     { key: 'long', label: '買い建値', color: LONG, value: v('longAvg') },
     { key: 'short', label: '売り建値', color: SHORT, value: v('shortAvg') },
   ];
-  const pnlSeries = [
-    { key: 'long', label: '買い方', color: LONG, value: v('longPnl') },
-    { key: 'short', label: '売り方', color: SHORT, value: v('shortPnl') },
-  ];
-  const sharesSeries = [
-    { key: 'long', label: '買い残', color: LONG, value: v('longShares') },
-    { key: 'short', label: '売り残', color: SHORT, value: v('shortShares') },
-  ];
-  const valueSeries = [
-    { key: 'long', label: '買い残', color: LONG, value: v('longValue') },
-    { key: 'short', label: '売り残', color: SHORT, value: v('shortValue') },
-  ];
   const ratioSeries = [{ key: 'ratio', label: '信用倍率', color: RATIO, value: v('creditRatio') }];
   const shortChgSeries = [{ key: 'shortchg', label: '売り残の前日比', color: SHORT, value: v('shortChg1') }];
   // 各図に重ねる株価（その日の日足の終値。最新の単位。約定の無い日は線を切る）
@@ -320,7 +310,7 @@ export default function CreditView({ stocks = [], candidates = [], onSelect }) {
           <span className="sub">データあり {ready}銘柄</span>
         </div>
         <p className="cr-intro">
-          候補ごとに、直近2か月の日足（ローソク足）と、日々の信用残（基準日ごと。公表は翌営業日）から出す買い方・売り方の評価損益率・信用倍率の推移です。推定は使っていません。
+          候補ごとに、直近2か月の日足（ローソク足）と平均建値、日々の信用残（基準日ごと。公表は翌営業日）から出す売り残の前日比・信用倍率の推移です。評価損益率・信用残の株数と金額は、下の数字と表で見られます。推定は使っていません。
         </p>
         <div className="sd-controls">
           <label>銘柄を検索<input aria-label="信用取引の銘柄検索" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="証券コード・銘柄名" /></label>
@@ -373,8 +363,8 @@ export default function CreditView({ stocks = [], candidates = [], onSelect }) {
             </div>
             <div className="cr-legend" aria-hidden="true">
               <span className="cr-key cr-key-candle">株価（ローソク足。白抜きは上げた日）</span>
-              <span className="cr-key" style={{ '--c': LONG }}>買い（平均建値・買い方・買い残）</span>
-              <span className="cr-key" style={{ '--c': SHORT }}>売り（平均建値・売り方・売り残・売り残の前日比）</span>
+              <span className="cr-key" style={{ '--c': LONG }}>買いの平均建値</span>
+              <span className="cr-key" style={{ '--c': SHORT }}>売り（平均建値・売り残の前日比）</span>
               <span className="cr-key" style={{ '--c': RATIO }}>信用倍率</span>
               <span className="cr-key cr-key-price">株価（2枚目からの灰色の線。右の目盛り・円）</span>
             </div>
@@ -383,11 +373,8 @@ export default function CreditView({ stocks = [], candidates = [], onSelect }) {
               aria-label="信用取引の推移の図。左右の矢印キーで日を動かします">
               <LineChart title="株価（日足）と平均建値" kind="price" height={H_PRICE} series={priceSeries}
                 candles={(r) => r.candle} {...common} />
-              <LineChart title="評価損益率" kind="pct" include={[0]} reference={0} series={pnlSeries} price={px} {...common} />
-              <LineChart title="信用残の株数" kind="shares" include={[0]} series={sharesSeries} price={px} {...common} />
               <LineChart title="売り残の前日比" kind="pct" bars include={[0]} reference={0} series={shortChgSeries} price={px}
                 flag="実験155で差あり" {...common} />
-              <LineChart title="信用残の金額（約定代金）" kind="yen" include={[0]} series={valueSeries} price={px} {...common} />
               <LineChart title="信用倍率（買い残 ÷ 売り残）" kind="ratio" scale="log" include={[1]} reference={1}
                 series={ratioSeries} price={px} flag="実験155で差あり" {...common} />
             </div>
