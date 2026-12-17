@@ -30,6 +30,8 @@
 回し方（docs/MODEL_ADOPTION_RULES.md §131）
   1回目: exp=e156_margin_weekly.py archive=convert（スワップも付く）。表を2つ作って置き、時間の許す分だけ窓を計算する
   2回目以降: exp=e156_margin_weekly.py（archive は no。置いた表と窓の続きから。そろえば判定を出す）
+  実験157（§132。+10% の xgb・cat と木3本の対照）: exp=e156_margin_weekly.py args="--e157"（この実験の表と lgbm の計算を使う。
+  research/exp/e157_margin_weekly_trees.py）
 """
 from __future__ import annotations
 
@@ -306,9 +308,18 @@ def main(argv=None) -> int:
     ap.add_argument("--seeds", default=",".join(map(str, SEEDS)))
     ap.add_argument("--budget", type=float, default=BUDGET_MIN, help="新しい計算を始めてよい時間（分）")
     ap.add_argument("--rebuild", action="store_true", help="表を作り直す（以前の結果は使えなくなる）")
+    ap.add_argument("--e157", action="store_true",
+                    help="実験157（§132）: この表で +10% の xgb・cat と木3本の対照を回し、§7 で判定する")
     args = ap.parse_args(argv)
     shifts = [int(x) for x in args.shifts.split(",") if x.strip()]
     seeds = [int(x) for x in args.seeds.split(",") if x.strip()]
+    if args.e157:
+        # actions/cache の鍵は実験のファイル名なので、実験157 はこの実験から呼んで同じ表と lgbm の計算を引き継ぐ
+        import e157_margin_weekly_trees as E157
+
+        E157.header(shifts, seeds, args.budget)
+        frame, stamp = prepare(args.rebuild)
+        return E157.run(frame, stamp, shifts, seeds, args.budget, elapsed_min)
     print("=" * 78)
     print(f"実験156 週次の信用残の8列（{', '.join(NEW_COLS)}）で +10% の lgbm が変わるか（420列 → 428列・実験152 の設定のまま）")
     for arm in ARMS:
