@@ -173,6 +173,21 @@ def _flag(raw: str) -> bool:
     return raw.strip().lower() in ("1", "true", "on", "yes")
 
 
+def _margin_weekly(raw: str) -> int:
+    """
+    週次の信用残の8列の版（research/margin_weekly.columns）。「1 / true / on / yes」は第1版（実験156）、「2」は第2版（実験158）、
+    「0 / false / off / no」は作らない。ほかは止める（黙って別の列で学習しない）。
+    """
+    v = raw.strip().lower()
+    if v in ("1", "true", "on", "yes"):
+        return 1
+    if v == "2":
+        return 2
+    if v in ("0", "false", "off", "no"):
+        return 0
+    raise SystemExit(f"SWEEP_MARGIN_WEEKLY は 1・2・0 のどれか: {raw!r}")
+
+
 def _ref(raw: str) -> str:
     """高値更新の基準の列（high / close）。それ以外は止める（黙って別の母集団にしない）。"""
     v = raw.strip().lower()
@@ -394,9 +409,10 @@ def _margin_pl_method(raw: str) -> str:
 #: （プレミアム専用。保管の一括から research/breakdown_archive.py で作る）。どれも 2026-09-25 以降は日次の信用残
 #: （margindaily_*）の本物の金額を使う
 MARGIN_PL = _sweep_override("MARGIN_PL", "", _margin_pl_method)
-#: 週次の信用残から作る8列（research/margin_weekly.py の COLUMNS）を作るか。偽なら作らない（本番）。
-#: 運用者の依頼（2026-12-17）「週次の8項目を足すA/B実験を設計してください」。実験156 で確かめる（docs/MODEL_ADOPTION_RULES.md §131）
-MARGIN_WEEKLY = _sweep_override("MARGIN_WEEKLY", False, _flag)
+#: 週次の信用残から作る8列（research/margin_weekly.py）を作るか・その版。0 なら作らない（本番）。
+#: 運用者の依頼（2026-12-17）「週次の8項目を足すA/B実験を設計してください」。実験156 で確かめる（docs/MODEL_ADOPTION_RULES.md §131）。
+#: 2 は変化率の定義を直した第2版（運用者の依頼 2026-12-18。実験158・§133）
+MARGIN_WEEKLY = _sweep_override("MARGIN_WEEKLY", 0, _margin_weekly)
 #: ③ で見る規模区分の名前
 SCALECAT_SMALL1 = "TOPIX Small 1"
 SCALECAT_SMALL2 = "TOPIX Small 2"
@@ -3569,20 +3585,20 @@ def attach_margin_pl(samples: pd.DataFrame, margin: pd.DataFrame, bars: pd.DataF
 
 
 def attach_margin_weekly(samples: pd.DataFrame, margin: pd.DataFrame, bars: pd.DataFrame, data_dir: str,
-                         days=None) -> pd.DataFrame:
+                         days=None, version: int = 1) -> pd.DataFrame:
     """
-    週次の信用残の8列（research/margin_weekly.py。実験156）を足す。行の並びとほかの列は変えない。
+    週次の信用残の8列（research/margin_weekly.py。第1版は実験156・第2版は実験158）を足す。行の並びとほかの列は変えない。
     ログには件数と割合だけを出す（値の分布は出さない）。
     """
     t0 = time.time()
     pf = MW.price_frame(bars)
-    table = MW.weekly_table(margin, pf)
+    table = MW.weekly_table(margin, pf, version)
     days = trading_calendar.load(data_dir).days if days is None else days
-    out = MW.attach(samples, table, pf, days)
+    out = MW.attach(samples, table, pf, days, version)
     if len(table):
-        print(f"[mrgw] 週の行 {len(table):,}・銘柄 {table['Code'].nunique():,}（基準日 {table['Date'].min().date()}〜"
+        print(f"[mrgw] 第{version}版・週の行 {len(table):,}・銘柄 {table['Code'].nunique():,}（基準日 {table['Date'].min().date()}〜"
               f"{table['Date'].max().date()}）")
-    for c in MW.COLUMNS:
+    for c in MW.columns(version):
         print(f"[mrgw] {c}: 値あり {out[c].notna().mean() * 100:.1f}%（{len(out):,}行）")
     print(f"[mrgw] {time.time() - t0:.0f}秒")
     return out
@@ -3596,7 +3612,7 @@ def extra_output_columns() -> List[str]:
     2026-12-17: 実験154 の2回目（run 49935919360）は、作った信用評価損益率の2列（値あり 94.2%）が表から落ちて止まった。
     build() の書き出しが features.all_columns() の列だけを選んでいて、features.py に載せていない列は作っても捨てられていた。
     """
-    return (list(MPL.COLUMNS) if MARGIN_PL else []) + (list(MW.COLUMNS) if MARGIN_WEEKLY else [])
+    return (list(MPL.COLUMNS) if MARGIN_PL else []) + (list(MW.columns(int(MARGIN_WEEKLY))) if MARGIN_WEEKLY else [])
 
 
 #: 学習データの行の並び。build() はこの順に並べてから書く
@@ -4199,10 +4215,10 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     if MARGIN_PL:
         samples = attach_margin_pl(samples, margin, adj_panel(["Code", "Date", "C", "Vo", "Va", "AdjFactor", "close"]),
                                    mh if mh_paths else None, data_dir, MARGIN_PL)
-    # --- 週次の信用残の8列（実験156 で確かめる。本番は MARGIN_WEEKLY が偽で作らない） --- #
+    # --- 週次の信用残の8列（実験156・158 で確かめる。本番は MARGIN_WEEKLY が 0 で作らない） --- #
     if MARGIN_WEEKLY:
         samples = attach_margin_weekly(samples, margin, adj_panel(["Code", "Date", "C", "Vo", "Va", "AdjFactor", "close"]),
-                                       data_dir)
+                                       data_dir, version=int(MARGIN_WEEKLY))
 
     # --- 上場からの年数（実験47の候補。本番の列には入れていない） --- #
     # ⑤ で分けたときは区間で数える（gm は区間の名前ごと。区間の最初の行が上場日）

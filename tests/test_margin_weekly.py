@@ -144,6 +144,99 @@ class BuildFlag(unittest.TestCase):
             self.skipTest("SWEEP_MARGIN_WEEKLY が入っている")
         self.assertFalse(BD.MARGIN_WEEKLY)
 
+    def test_version_flag_parsing(self):
+        import build_dataset as BD
+        for raw, want in (("1", 1), ("true", 1), ("on", 1), ("yes", 1), ("2", 2), (" 2 ", 2), ("0", 0), ("off", 0)):
+            self.assertEqual(BD._margin_weekly(raw), want, raw)
+        for raw in ("3", "v2", "x"):
+            with self.assertRaises(SystemExit):                            # 黙って別の列で学習しない
+                BD._margin_weekly(raw)
+        with mock.patch.object(BD, "MARGIN_WEEKLY", 2), mock.patch.object(BD, "MARGIN_PL", ""):
+            self.assertEqual(BD.extra_output_columns(), list(MW.COLUMNS_V2))
+        with mock.patch.object(BD, "MARGIN_WEEKLY", 0), mock.patch.object(BD, "MARGIN_PL", ""):
+            self.assertEqual(BD.extra_output_columns(), [])
+
+
+class Version2(unittest.TestCase):
+    """
+    第2版（実験158。運用者の選択 2026-12-18「前週比と4週前比」「対称な増減率」「売りの割合の差」「残して変化率も使う」）。
+    0 の株数でも無限大・欠測にしない（0→正は +2、正→0 は −2、0→0 は 0。売りの割合は売り残 0 でも作れる）。
+    """
+
+    def test_columns_keep_the_three_levels_and_replace_the_five_changes(self):
+        self.assertEqual(MW.columns(1), MW.COLUMNS)
+        self.assertEqual(MW.columns(2)[:3], MW.COLUMNS[:3])
+        self.assertEqual(MW.columns(2)[3:], ("mrgw_long_sym_1w", "mrgw_long_sym_4w", "mrgw_short_sym_1w", "mrgw_short_sym_4w",
+                                             "mrgw_sshare_chg_1w"))
+        self.assertFalse(set(MW.columns(2)[3:]) & set(MW.COLUMNS))      # 第1版と同じ名前で中身を変えない
+        with self.assertRaises(ValueError):
+            MW.columns(3)
+
+    def test_symmetric_change_handles_zero(self):
+        near = np.array([True] * 7 + [False])
+        cur = np.array([5.0, 0.0, 0.0, 110.0, 90.0, np.nan, -1.0, 5.0])
+        prev = np.array([0.0, 5.0, 0.0, 100.0, 100.0, 1.0, 1.0, 1.0])
+        got = MW.sym_change(cur, prev, near)
+        self.assertEqual(got[0], 2.0)                                     # 0 → 正
+        self.assertEqual(got[1], -2.0)                                    # 正 → 0
+        self.assertEqual(got[2], 0.0)                                     # 0 → 0 は変化なし
+        self.assertAlmostEqual(got[3], 10 / 105)
+        self.assertAlmostEqual(got[4], -10 / 95)
+        self.assertTrue(np.isnan(got[5:]).all())                          # 欠測・負の株数・前の週が無い
+        self.assertFalse(np.isinf(got).any())
+        r = 110 / 100 - 1                                                 # 単純な増減率 r があるときは 2r/(r+2)
+        self.assertAlmostEqual(got[3], 2 * r / (r + 2))
+
+    def test_short_share_difference_works_with_zero_short(self):
+        near = np.array([True, True, True, False])
+        got = MW.share_diff(np.array([100.0, 100.0, 0.0, 1.0]), np.array([100.0, 0.0, 0.0, 1.0]),
+                            np.array([100.0, 100.0, 10.0, 1.0]), np.array([0.0, 100.0, 0.0, 1.0]), near)
+        self.assertAlmostEqual(got[0], 0.5)                               # 売り残 0 → 100（倍率では作れない組）
+        self.assertAlmostEqual(got[1], -0.5)
+        self.assertTrue(np.isnan(got[2]))                                 # 今週は買い残も売り残も 0
+        self.assertTrue(np.isnan(got[3]))                                 # 前の週が近くに無い
+
+    def test_weekly_table_version_2(self):
+        m = margin([(FRI[0], 1000, 0), (FRI[1], 1000, 0), (FRI[2], 1200, 300), (FRI[3], 1200, 0), (FRI[5], 1500, 600)])
+        t = MW.weekly_table(m, MW.price_frame(bars()), 2)
+        self.assertEqual(list(t.columns), ["Date", "Code", "L", "S"] + [c for c in MW.COLUMNS_V2 if c != "mrgw_long_mcap"])
+        self.assertTrue(np.isnan(t["mrgw_short_sym_1w"].iloc[0]))         # 前の週が無い
+        self.assertEqual(t["mrgw_short_sym_1w"].iloc[1], 0.0)             # 0 → 0
+        self.assertEqual(t["mrgw_short_sym_1w"].iloc[2], 2.0)             # 0 → 300
+        self.assertEqual(t["mrgw_short_sym_1w"].iloc[3], -2.0)            # 300 → 0
+        self.assertTrue(np.isnan(t["mrgw_short_sym_1w"].iloc[4]))         # 1週抜けて 14日
+        self.assertAlmostEqual(t["mrgw_long_sym_1w"].iloc[2], 200 / 1100)
+        self.assertEqual(t["mrgw_sshare_chg_1w"].iloc[1], 0.0)            # 売り残 0 が続く週は割合も 0 のまま
+        self.assertAlmostEqual(t["mrgw_sshare_chg_1w"].iloc[2], 300 / 1500)
+        self.assertAlmostEqual(t["mrgw_sshare_chg_1w"].iloc[3], -300 / 1500)
+        self.assertFalse(np.isinf(t[[c for c in MW.COLUMNS_V2 if c != "mrgw_long_mcap"]].to_numpy(float)).any())
+        t1 = MW.weekly_table(m, MW.price_frame(bars()), 1)
+        for c in ("L", "S", "mrgw_long_days", "mrgw_short_days"):         # 生の値は第1版と同じ
+            self.assertTrue(t1[c].equals(t[c]), c)
+
+    def test_version_2_is_the_same_across_a_split(self):
+        split = FRI[2] - pd.Timedelta(days=2)
+        m = margin([(FRI[0], 1000, 500), (FRI[1], 1000, 500), (FRI[2], 2000, 1000), (FRI[3], 2000, 1000), (FRI[4], 2000, 1000)])
+        t = MW.weekly_table(m, MW.price_frame(bars(split_on=split)), 2)
+        self.assertAlmostEqual(t["mrgw_long_sym_1w"].iloc[2], 0.0)
+        self.assertAlmostEqual(t["mrgw_short_sym_1w"].iloc[2], 0.0)
+        self.assertAlmostEqual(t["mrgw_sshare_chg_1w"].iloc[2], 0.0)
+        self.assertAlmostEqual(t["mrgw_long_sym_4w"].iloc[4], 0.0)
+
+    def test_attach_version_2_and_mismatch_stops(self):
+        pf = MW.price_frame(bars())
+        t2 = MW.weekly_table(margin([(FRI[4], 1000, 0), (FRI[5], 2000, 500)]), pf, 2)
+        tue = FRI[5] + pd.Timedelta(days=4)
+        s = pd.DataFrame({"Code": [A], "Date": [tue], "market_cap": [10.0]})
+        out = MW.attach(s, t2, pf, list(DAYS), version=2)
+        self.assertEqual(out["mrgw_short_sym_1w"].iloc[0], 2.0)
+        self.assertAlmostEqual(out["mrgw_long_sym_1w"].iloc[0], 1000 / 1500)
+        self.assertAlmostEqual(out["mrgw_sshare_chg_1w"].iloc[0], 500 / 2500)
+        self.assertAlmostEqual(out["mrgw_long_mcap"].iloc[0], 2000 * 100.0 / 10e8)
+        self.assertFalse(any(c in out.columns for c in MW.COLUMNS if c not in MW.COLUMNS_V2))
+        with self.assertRaises(ValueError):                               # 第1版の表を第2版として付けない
+            MW.attach(s, MW.weekly_table(margin([(FRI[5], 2000, 500)]), pf, 1), pf, list(DAYS), version=2)
+
 
 if __name__ == "__main__":
     unittest.main()
