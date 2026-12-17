@@ -156,7 +156,6 @@ def prepare(rebuild: bool = False) -> tuple:
         raise SystemExit(f"売買内訳の tar（{BA.SLUG}__*.tar）が {ARCHIVE} に無い")
     if not os.path.exists(BASE_DATASET):
         raise SystemExit(f"足す前の学習データが無い: {BASE_DATASET}（Run Experiment の Build dataset の後で回す）")
-    base_cols = columns("off")
     base = E146.load_dataset(BASE_DATASET)
     a_start = pd.Timestamp(base["Date"].min())
     if abs((a_start - E146.A_START_EXPECTED).days) > 7:
@@ -182,12 +181,26 @@ def prepare(rebuild: bool = False) -> tuple:
           f"重なり {bst['duplicates']:,} / 営業日以外 {bst.get('non_trading_rows', 0):,} / 暦の範囲の外 "
           f"{bst.get('outside_calendar_rows', 0):,} / 年 {min(years)}〜{max(years)}")
     del bd
+    out = build_tables(EXT_RAW, a_start, bst)
+    shutil.rmtree(EXT_RAW, ignore_errors=True)
+    return out
+
+
+def build_tables(data_dir: str, a_start: pd.Timestamp, bst: dict) -> tuple:
+    """
+    data_dir から列無し・列有りの2つの表を作って確かめ、列有りの表と stamp を CACHE に置く（prepare の 3・4）。
+    手元の小さな置き場でも同じ確かめを通せるように分けてある（2026-12-17。2回目は表の段で止まり、その先を一度も
+    通していなかったため）。
+    """
+    os.makedirs(CACHE, exist_ok=True)
+    pf, ps = cpath("frame_on.parquet"), cpath("stamp.json")
+    base_cols = columns("off")
     ds, notes = {}, {}
     for v in VARIANTS:
         log(f"3. 学習データを作る: {VARIANT_JA[v]}（build_dataset.py --data-dir。SWEEP_MARGIN_PL={CONFIG if v == 'on' else '空'}・"
             "SWEEP_SPLIT_UNITS=1）")
         out = cpath(f"dataset_{v}.parquet")
-        notes[v] = run_build(EXT_RAW, out, on=(v == "on"))
+        notes[v] = run_build(data_dir, out, on=(v == "on"))
         ds[v] = E146.load_dataset(out)
         E146.check_label(ds[v], VARIANT_JA[v])
         absent = [c for c in columns(v) if c not in ds[v].columns]
@@ -205,7 +218,6 @@ def prepare(rebuild: bool = False) -> tuple:
         raise SystemExit(f"420列のうち値が変わった列がある（列を足す作りがほかの列を変えた）: {changed[:10]}")
     print(f"  420列は2つの表で1ビットも同じ（{len(base_cols)}列）")
     cov = coverage(ds["on"], a_start)
-    shutil.rmtree(EXT_RAW, ignore_errors=True)
     frame = ds["on"][list(dict.fromkeys(key + columns("on")))].copy()
     frame.to_parquet(pf, index=False)
     for v in VARIANTS:

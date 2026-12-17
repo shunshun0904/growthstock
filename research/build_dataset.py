@@ -3564,6 +3564,17 @@ def attach_margin_pl(samples: pd.DataFrame, margin: pd.DataFrame, bars: pd.DataF
     return out
 
 
+def extra_output_columns() -> List[str]:
+    """
+    features.py の一覧（features.all_columns()）に入れずに、表にだけ書き出す実験の列。本番（MARGIN_PL が空）は空で、
+    表は今までと1列も変わらない。特徴量の一覧（_meta.json の features）にも入れない（どの列で学ぶかは実験の側で選ぶ）。
+
+    2026-12-17: 実験154 の2回目（run 49935919360）は、作った信用評価損益率の2列（値あり 94.2%）が表から落ちて止まった。
+    build() の書き出しが features.all_columns() の列だけを選んでいて、features.py に載せていない列は作っても捨てられていた。
+    """
+    return list(MPL.COLUMNS) if MARGIN_PL else []
+
+
 #: 学習データの行の並び。build() はこの順に並べてから書く
 ROW_ORDER = ["Date", "Code"]
 
@@ -4288,14 +4299,19 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
                  # 目的変数の基準の価格（翌営業日の寄り。LABEL_ENTRY）
                  "entry_price"]
     meta_cols = [c for c in meta_cols if c in samples.columns]
+    # 実験の掃引で作った、features.py に無い列（extra_output_columns の説明）。本番は空
+    extra_cols = [c for c in extra_output_columns() if c not in meta_cols and c not in feature_cols]
+    lost = [c for c in extra_cols if c not in samples.columns]
+    if lost:
+        raise SystemExit(f"[fatal] 作ったはずの実験の列がありません: {lost}")
 
     # 未来から作った列が特徴量に混ざるとリークで結果が無意味になる。
     # 名前の付け替えで事故が起きうるので、機械的に止める。
-    leak = sorted(set(FUTURE_COLS) & set(feature_cols))
+    leak = sorted(set(FUTURE_COLS) & set(feature_cols + extra_cols))
     if leak:
         raise SystemExit(f"[fatal] 未来の列が特徴量に含まれています: {leak}")
 
-    out = samples[meta_cols + feature_cols].copy()
+    out = samples[meta_cols + feature_cols + extra_cols].copy()
     # 予測用は未確定（NaN）が残るので int にできない。
     # Int64（欠測を持てる整数）にして、学習側では notna() で弾く
     out["label"] = (out["label"].astype("Int64") if KEEP_UNLABELED
@@ -4307,6 +4323,9 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
         print(funnel.line())
 
     print(f"\n[result] {len(out):,}サンプル / 特徴量{len(feature_cols)}個")
+    if extra_cols:
+        print("[result] 実験の列（特徴量の一覧には入れない）: " + " / ".join(
+            f"{c} 値あり {out[c].notna().mean() * 100:.1f}%" for c in extra_cols))
     _lab = out["label"].dropna()
     if len(_lab):
         print(f"[result] 正例率: {_lab.mean()*100:.2f}%  ({int(_lab.sum()):,}件) "
@@ -4393,6 +4412,9 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
         # EDINET の47列（年次の値を提出日の何日後から使ったか・付いた行。§124）
         "edinet": edinet_info,
     }
+    if extra_cols:
+        # 実験の列（features に入れていない列）。本番の表には無い（キー自体を書かない）
+        meta["extraColumns"] = list(extra_cols)
     if funnel is not None:
         # 予測の日の絞り込みの件数（予測用のときだけ。research/prediction_status.py が状態と理由を決める）
         meta["funnel"] = funnel.as_dict()

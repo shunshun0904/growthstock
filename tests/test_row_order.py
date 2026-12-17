@@ -72,7 +72,7 @@ class TestCanonicalOrder(unittest.TestCase):
     def test_build_writes_the_canonical_order(self):
         """build() は出力の行を並べてから書く（呼び出しを消すとここで落ちる）。"""
         src = inspect.getsource(B.build)
-        i_out = src.index("out = samples[meta_cols + feature_cols]")
+        i_out = src.index("out = samples[meta_cols + feature_cols + extra_cols]")
         i_sort = src.index("out = canonical_order(out)")
         i_save = src.index("out.to_parquet(out_path")
         self.assertLess(i_out, i_sort)

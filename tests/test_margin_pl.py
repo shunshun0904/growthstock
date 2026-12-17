@@ -410,6 +410,22 @@ class BuildIntegration(unittest.TestCase):
             self.assertEqual(out.columns.tolist(), list(s.columns) + list(MPL.COLUMNS))
             self.assertAlmostEqual(out["credit_pl"].iloc[1], 10.0)
 
+    def test_written_columns_follow_the_flag(self):
+        """
+        2026-12-17: 実験154 の2回目は、作った2列が表から落ちて止まった（build() の書き出しが features.all_columns() の
+        列だけで、features.py に載せていない列は捨てられていた）。MARGIN_PL のときだけ2列を書き出しに足す。本番は足さない。
+        """
+        import features as F
+        self.assertFalse(set(MPL.COLUMNS) & set(F.all_columns()))   # features の一覧には入れていない（だから口が要る）
+        with mock.patch.object(self.B, "MARGIN_PL", ""):
+            self.assertEqual(self.B.extra_output_columns(), [])
+        with mock.patch.object(self.B, "MARGIN_PL", "turnover"):
+            self.assertEqual(self.B.extra_output_columns(), list(MPL.COLUMNS))
+        import inspect
+        src = inspect.getsource(self.B.build)
+        self.assertIn("extra_output_columns()", src)
+        self.assertIn("samples[meta_cols + feature_cols + extra_cols]", src)
+
     def test_stops_without_real_amounts_or_breakdown(self):
         with tempfile.TemporaryDirectory() as d:
             days = self._write(d, truth=False)
