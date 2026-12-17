@@ -485,6 +485,19 @@ class BreakdownArchive(unittest.TestCase):
             back = pd.read_parquet(os.path.join(out, "breakdown_2015.parquet"))
             self.assertEqual(back["Date"].tolist(), ["2015-04-01"])
 
+    def test_reads_all_value_columns_from_a_date(self):
+        """実験155: 約定代金の7列を、指定した日から後だけ読む。"""
+        import breakdown_archive as BA
+        with tempfile.TemporaryDirectory() as t:
+            make_tar(os.path.join(t, "markets_breakdown__historical__201504-201505.tar"),
+                     [("m/2015-04.csv.gz", self._csv([("2015-04-01", A, "1000", "10", "500", "5"),
+                                                       ("2015-04-02", A, "3000", "30", "700", "7")]))])
+            bd, st = BA.read(t, value_cols=BA.ALL_VALUE_COLS, since="2015-04-02")
+            self.assertEqual(bd.columns.tolist(), ["Date", "Code"] + list(BA.ALL_VALUE_COLS))
+            self.assertEqual(bd["MrgnBuyNewVa"].tolist(), [3000.0])
+            self.assertEqual(bd["MrgnSellCloseVa"].tolist(), [700.0])
+            self.assertNotIn("zero_new_buy_rows", st)          # 株数の列を読まないときは数えない
+
     def test_tampered_tar_stops(self):
         import breakdown_archive as BA
         import jq_archive_convert as JC

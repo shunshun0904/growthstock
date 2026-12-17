@@ -31,10 +31,10 @@ on:
         options: ['no', 'convert']
         default: 'no'
       private_out:
-        description: '実験が research/_data/private_out/ に書いたファイルを、非公開の下書きの Release に上げるか（名前に run の ID を付ける。上書きしない）。e146-work = 実験146 の学習データ（足す前と後の分布を手元で比べるため）'
+        description: '実験が research/_data/private_out/ に書いたファイルを、非公開の下書きの Release に上げるか（名前に run の ID を付ける。上書きしない）。e146-work = 実験146 の学習データ（足す前と後の分布を手元で比べるため）。e155-work = 実験155 の候補ごとの日次の信用データ（正例と負例の比べを手元でするため）'
         required: false
         type: choice
-        options: ['no', 'e146-work']
+        options: ['no', 'e146-work', 'e155-work']
         default: 'no'
       swap:
         description: 'ランナーにスワップを足すか（学習データを実験の中でもう1つ作る回の用心。archive=convert のときは入力によらず足す）。yes = 実験147 の準備の回'

@@ -34,25 +34,36 @@ COLS = ("Date", "Code") + VALUE_COLS
 PREFIX = "breakdown"
 
 
-def read(tars_dir: str, calendar: Optional[pd.DataFrame] = None) -> tuple:
+#: 売買内訳の約定代金の7列（現物売り・空売り（信用以外）・信用新規売り・信用返済売り・現物買い・信用新規買い・信用返済買い）。
+#: 買いの3列の合計と売りの4列の合計は、どちらもその日の売買代金（実験155 が使う）
+ALL_VALUE_COLS = ("LongSellVa", "ShrtNoMrgnVa", "MrgnSellNewVa", "MrgnSellCloseVa", "LongBuyVa", "MrgnBuyNewVa",
+                  "MrgnBuyCloseVa")
+
+
+def read(tars_dir: str, calendar: Optional[pd.DataFrame] = None, value_cols=VALUE_COLS, since: str = "") -> tuple:
     """
-    保管の売買内訳を読み、(表, 集計) を返す。表の列は Date（Timestamp）・Code（文字列）・MrgnBuyNewVa・MrgnBuyNewVo。
+    保管の売買内訳を読み、(表, 集計) を返す。表の列は Date（Timestamp）・Code（文字列）・value_cols（既定は信用新規買い・
+    信用返済売りの約定代金と株数）。since（YYYY-MM-DD）を渡すと、その日より前の行は読んだそばから捨てる（実験155）。
     calendar（Date・HolDiv）を渡すと、暦の範囲の中で営業日でない日付の行を外す（範囲の外の行は外さずに数える）。
     """
+    value_cols = tuple(value_cols)
+    cols = ("Date", "Code") + value_cols
     paths = JC.tar_paths(tars_dir, SLUG)
     if not paths:
         raise SystemExit(f"売買内訳の tar（{SLUG}__*.tar）が {tars_dir} に無い")
     parts, files = [], 0
-    for _, df in JC.iter_csv(paths, usecols=list(COLS)):
+    for _, df in JC.iter_csv(paths, usecols=list(cols)):
+        if since:
+            df = df[df["Date"].astype(str).str.strip().str[:10] >= since]
         parts.append(df)
         files += 1
-    bd = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=list(COLS))
+    bd = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=list(cols))
     stats = {"tars": len(paths), "files": files, "read_rows": int(len(bd))}
     bd["Code"] = bd["Code"].astype(str).str.strip()
     bd["Date"] = pd.to_datetime(bd["Date"], errors="coerce")
     stats["bad_date"] = int(bd["Date"].isna().sum())
     bd = bd.dropna(subset=["Date"])
-    for c in VALUE_COLS:
+    for c in value_cols:
         s = bd[c].astype(str).str.strip()
         v = pd.to_numeric(s.where(s != "", np.nan), errors="coerce")
         stats[f"nonnumeric_{c}"] = int((v.isna() & (s != "")).sum())
@@ -78,8 +89,9 @@ def read(tars_dir: str, calendar: Optional[pd.DataFrame] = None) -> tuple:
     stats["first"] = str(bd["Date"].min().date()) if len(bd) else None
     stats["last"] = str(bd["Date"].max().date()) if len(bd) else None
     stats["codes"] = int(bd["Code"].nunique())
-    stats["zero_new_buy_rows"] = int((bd["MrgnBuyNewVo"].fillna(0) <= 0).sum())
-    return bd[list(COLS)], stats
+    if "MrgnBuyNewVo" in bd.columns:
+        stats["zero_new_buy_rows"] = int((bd["MrgnBuyNewVo"].fillna(0) <= 0).sum())
+    return bd[list(cols)], stats
 
 
 def write_years(bd: pd.DataFrame, out_dir: str) -> dict:
