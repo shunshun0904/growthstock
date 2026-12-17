@@ -165,7 +165,9 @@ class Stats(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             path = os.path.join(t, "s.parquet")
             df.to_parquet(path, index=False)
-            res = E.analyze(path)
+            # analyze は Actions では止まる作り（公開のログに値の分布を出さない）。この行は作り物なので、CI でも回す
+            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": ""}):
+                res = E.analyze(path)
         rows = {r["feature"]: r for r in res["rows"]}
         self.assertTrue(rows["long_pnl"]["significant"] and rows["long_pnl"]["robust"])
         self.assertGreater(rows["long_pnl"]["auc"], 0.7)
