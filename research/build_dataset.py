@@ -40,6 +40,7 @@ import features  # noqa: E402
 import label_specs as LS  # noqa: E402
 import extra_features  # noqa: E402
 import margin_pl as MPL  # noqa: E402
+import margin_weekly as MW  # noqa: E402
 import jquants_data_fetcher as JF  # noqa: E402
 import split_units as SU  # noqa: E402
 import technicals as TX  # noqa: E402
@@ -393,6 +394,9 @@ def _margin_pl_method(raw: str) -> str:
 #: （プレミアム専用。保管の一括から research/breakdown_archive.py で作る）。どれも 2026-09-25 以降は日次の信用残
 #: （margindaily_*）の本物の金額を使う
 MARGIN_PL = _sweep_override("MARGIN_PL", "", _margin_pl_method)
+#: 週次の信用残から作る8列（research/margin_weekly.py の COLUMNS）を作るか。偽なら作らない（本番）。
+#: 運用者の依頼（2026-12-17）「週次の8項目を足すA/B実験を設計してください」。実験156 で確かめる（docs/MODEL_ADOPTION_RULES.md §131）
+MARGIN_WEEKLY = _sweep_override("MARGIN_WEEKLY", False, _flag)
 #: ③ で見る規模区分の名前
 SCALECAT_SMALL1 = "TOPIX Small 1"
 SCALECAT_SMALL2 = "TOPIX Small 2"
@@ -3564,15 +3568,35 @@ def attach_margin_pl(samples: pd.DataFrame, margin: pd.DataFrame, bars: pd.DataF
     return out
 
 
+def attach_margin_weekly(samples: pd.DataFrame, margin: pd.DataFrame, bars: pd.DataFrame, data_dir: str,
+                         days=None) -> pd.DataFrame:
+    """
+    週次の信用残の8列（research/margin_weekly.py。実験156）を足す。行の並びとほかの列は変えない。
+    ログには件数と割合だけを出す（値の分布は出さない）。
+    """
+    t0 = time.time()
+    pf = MW.price_frame(bars)
+    table = MW.weekly_table(margin, pf)
+    days = trading_calendar.load(data_dir).days if days is None else days
+    out = MW.attach(samples, table, pf, days)
+    if len(table):
+        print(f"[mrgw] 週の行 {len(table):,}・銘柄 {table['Code'].nunique():,}（基準日 {table['Date'].min().date()}〜"
+              f"{table['Date'].max().date()}）")
+    for c in MW.COLUMNS:
+        print(f"[mrgw] {c}: 値あり {out[c].notna().mean() * 100:.1f}%（{len(out):,}行）")
+    print(f"[mrgw] {time.time() - t0:.0f}秒")
+    return out
+
+
 def extra_output_columns() -> List[str]:
     """
-    features.py の一覧（features.all_columns()）に入れずに、表にだけ書き出す実験の列。本番（MARGIN_PL が空）は空で、
-    表は今までと1列も変わらない。特徴量の一覧（_meta.json の features）にも入れない（どの列で学ぶかは実験の側で選ぶ）。
+    features.py の一覧（features.all_columns()）に入れずに、表にだけ書き出す実験の列。本番（MARGIN_PL が空・MARGIN_WEEKLY が偽）は
+    空で、表は今までと1列も変わらない。特徴量の一覧（_meta.json の features）にも入れない（どの列で学ぶかは実験の側で選ぶ）。
 
     2026-12-17: 実験154 の2回目（run 49935919360）は、作った信用評価損益率の2列（値あり 94.2%）が表から落ちて止まった。
     build() の書き出しが features.all_columns() の列だけを選んでいて、features.py に載せていない列は作っても捨てられていた。
     """
-    return list(MPL.COLUMNS) if MARGIN_PL else []
+    return (list(MPL.COLUMNS) if MARGIN_PL else []) + (list(MW.COLUMNS) if MARGIN_WEEKLY else [])
 
 
 #: 学習データの行の並び。build() はこの順に並べてから書く
@@ -4175,6 +4199,10 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     if MARGIN_PL:
         samples = attach_margin_pl(samples, margin, adj_panel(["Code", "Date", "C", "Vo", "Va", "AdjFactor", "close"]),
                                    mh if mh_paths else None, data_dir, MARGIN_PL)
+    # --- 週次の信用残の8列（実験156 で確かめる。本番は MARGIN_WEEKLY が偽で作らない） --- #
+    if MARGIN_WEEKLY:
+        samples = attach_margin_weekly(samples, margin, adj_panel(["Code", "Date", "C", "Vo", "Va", "AdjFactor", "close"]),
+                                       data_dir)
 
     # --- 上場からの年数（実験47の候補。本番の列には入れていない） --- #
     # ⑤ で分けたときは区間で数える（gm は区間の名前ごと。区間の最初の行が上場日）
