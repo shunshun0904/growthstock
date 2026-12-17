@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  creditChoices, creditPrices, creditRows, creditTimeline, latestRow, linearTicks, logTicks, monthTicks, niceStep, pct,
+  creditChoices, creditGroups, creditPrices, creditRows, creditTimeline, latestRow, linearTicks, logTicks, monthTicks, niceStep, pct,
   ratioText, robustRange, sharesUnit, shortChangeNote, tickText, yenText, yenUnit,
 } from '../src/lib/credit.js';
 
@@ -71,13 +71,47 @@ test('latest row is the last day with any balance', () => {
   assert.equal(latestRow([]), null);
 });
 
-test('choices prefer the copy that has credit data and keep candidates without data selectable', () => {
+// 運用者の依頼 2026-12-17「推論対象銘柄かつブレイク予測タブのランキング順のほうが実用的です。（上のほうが最近に予測された銘柄）」
+// → 選択「予測日ごとに順位を添える」。同じ日の中はブレイク予測の一覧と同じ orderRows（規則の3本の百分位の最小が高い順）
+const cand = (code, date, pcts, score = 0.5) => ({
+  code, jqCode: `${code}0`, name: `作り物${code}`, date, score,
+  byModel: Object.fromEntries(Object.entries(pcts).map(([m, p]) => [m, { score: 0.1, pctHistorical: p }])),
+});
+
+test('choices are the prediction candidates only: newest prediction day first, then the prediction tab order', () => {
   const withData = { id: 'jq-99990', jqCode: '99990', code: '9999', credit: { status: 'ok' } };
-  const without = { id: 'manual-9999', code: '9999' };
-  const choices = creditChoices([without, withData], [{ code: '9998', name: '作り物' }]);
-  assert.equal(choices.length, 2);
-  assert.equal(choices.find((c) => c.code === '9999').id, 'jq-99990');
-  assert.equal(choices.find((c) => c.code === '9998').id, 'pred:99980');
+  const without = { id: 'manual-9999', code: '9999' };                                  // 同じ番号を手で足したもの
+  const manualOnly = { id: 'manual-9990', code: '9990', credit: { status: 'ok' } };      // 候補でない銘柄は出さない
+  const candidates = [
+    cand('9998', '2026-12-16', { lgbm: 99, xgb: 99, cat: 99 }),
+    cand('9999', '2026-12-17', { lgbm: 90, xgb: 80, cat: 95 }),     // 最小 80
+    cand('9997', '2026-12-17', { lgbm: 70, xgb: 96, cat: 97 }),     // 最小 70
+    cand('9996', '2026-12-17', { lgbm: 99, xgb: 99 }),              // cat が欠ける → その日の最後（一覧と同じ）
+    cand('9995', '2026-12-17', { lgbm: 85, xgb: 85, cat: 85 }),     // 最小 85 → 1位
+    cand('9997', '2026-12-16', { lgbm: 50, xgb: 50, cat: 50 }),     // 12/16 にも候補 → 新しい日（12/17）に1回だけ
+  ];
+  const before = JSON.stringify(candidates);
+  const choices = creditChoices([without, withData, manualOnly], candidates);
+  assert.deepEqual(choices.map((c) => [c.predDate, c.predOrder, c.predN, c.code]), [
+    ['2026-12-17', 1, 4, '9995'], ['2026-12-17', 2, 4, '9999'], ['2026-12-17', 3, 4, '9997'], ['2026-12-17', 4, 4, '9996'],
+    ['2026-12-16', 1, 2, '9998'],
+  ]);
+  assert.equal(choices.find((c) => c.code === '9999').id, 'jq-99990');          // 信用残は同じ番号のデータがある方から
+  assert.equal(choices.find((c) => c.code === '9995').id, 'pred:99950');        // 詳細の無い候補も選べる（データなしと出す）
+  assert.equal(choices.some((c) => c.code === '9990'), false);
+  assert.equal(JSON.stringify(candidates), before);                             // 元の行は変えない
+  assert.deepEqual(creditGroups(choices).map((g) => [g.date, g.n, g.items.length]), [['2026-12-17', 4, 4], ['2026-12-16', 2, 1]]);
+});
+
+test('choices are empty without candidates; broken candidate rows are skipped', () => {
+  const withData = { id: 'jq-99990', jqCode: '99990', code: '9999', credit: { status: 'ok' } };
+  assert.deepEqual(creditChoices([withData], []), []);
+  assert.deepEqual(creditChoices([withData], undefined), []);
+  assert.deepEqual(creditChoices(undefined, null), []);
+  assert.deepEqual(creditChoices([withData], [null, { code: '9999' }, { date: '2026-12-17' }]), []);
+  const one = creditChoices([null, withData], [cand('9999', '2026-12-17', {})]);  // 百分位が無くても一覧と同じく後ろに並べて出す
+  assert.deepEqual(one.map((c) => [c.id, c.predOrder]), [['jq-99990', 1]]);
+  assert.deepEqual(creditGroups([]), []);
 });
 
 test('nice linear ticks cover the values and the included zero', () => {

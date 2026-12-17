@@ -4,6 +4,7 @@
  */
 import { normalizeSupplyCode } from './supplyDemandData.js';
 import { DASH, fmt, fmtInt } from './format.js';
+import { orderRows } from './strategy.js';
 
 export const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
@@ -94,20 +95,48 @@ export function creditTimeline(credit) {
 
 export const creditStatus = (stock) => stock?.credit?.status ?? null;
 
-/** 選べる銘柄（画面の銘柄と予測の候補。同じ番号は信用残のデータがある方）。番号の順 */
+/**
+ * 選べる銘柄。運用者の依頼（2026-12-17）「推論対象銘柄かつブレイク予測タブのランキング順のほうが実用的です。（上のほうが最近に
+ * 予測された銘柄）」→ 選択「予測日ごとに順位を添える」。ブレイク予測の候補だけ（手で足した銘柄は出さない）を、予測日の新しい順、
+ * 同じ日の中はブレイク予測の一覧と同じ順（strategy.js の orderRows。規則の3本の百分位の最小が高い順）に並べる。2日以上候補に
+ * なった銘柄は新しい日に1回だけ。信用残は同じ番号の stocks の行（同じ番号が2つあればデータがある方）から取る。
+ * 各行に predDate（予測日）・predOrder（その日の一覧の順位）・predN（その日の候補の数）を足す（元の行は変えない）。
+ */
 export function creditChoices(stocks = [], candidates = []) {
-  const byCode = new Map();
   const key = (s) => normalizeSupplyCode(s.jqCode || s.code) || String(s.jqCode || s.code);
-  for (const s of stocks) {
+  const byCode = new Map();
+  for (const s of Array.isArray(stocks) ? stocks : []) {
+    if (!s || !(s.jqCode || s.code)) continue;
     const k = key(s);
     const prev = byCode.get(k);
     if (!prev || (creditStatus(prev) !== 'ok' && creditStatus(s) === 'ok')) byCode.set(k, s);
   }
-  for (const c of candidates) {
-    const k = key(c);
-    if (!byCode.has(k)) byCode.set(k, { ...c, id: `pred:${k}` });
+  const list =(Array.isArray(candidates) ? candidates : []).filter((c) => c && typeof c.date === 'string' && (c.jqCode || c.code));
+  const days = [...new Set(list.map((c) => c.date))].sort().reverse();
+  const seen = new Set();
+  const out = [];
+  for (const day of days) {
+    const rows = orderRows(list.filter((c) => c.date === day));
+    for (const c of rows) {
+      const k = key(c);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const s = byCode.get(k);
+      out.push({ ...(s || { ...c, id: `pred:${k}` }), predDate: day, predOrder: c.order, predN: rows.length });
+    }
   }
-  return [...byCode.values()].sort((a, b) => String(a.code).localeCompare(String(b.code), 'ja'));
+  return out;
+}
+
+/** プルダウンの見出し（予測日ごと）。creditChoices の並びのまま、続く同じ予測日をまとめる */
+export function creditGroups(choices = []) {
+  const groups = [];
+  for (const s of choices) {
+    const last = groups[groups.length - 1];
+    if (last && last.date === s.predDate) last.items.push(s);
+    else groups.push({ date: s.predDate, n: s.predN, items: [s] });
+  }
+  return groups;
 }
 
 /** 目盛りの刻み（1・2・5 × 10 の累乗） */

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  creditChoices, creditRows, creditStatus, creditTimeline, finite, latestRow, linearTicks, logTicks, monthTicks, pct,
+  creditChoices, creditGroups, creditRows, creditStatus, creditTimeline, finite, latestRow, linearTicks, logTicks, monthTicks, pct,
   priceText, ratioText, robustRange, sharesText, sharesUnit, shortChangeNote, tickText, yenText, yenUnit,
 } from '../lib/credit.js';
-import { normalizeSupplyCode } from '../lib/supplyDemandData.js';
+import { fmtDate } from '../lib/format.js';
 
 /*
  * 信用取引タブ（運用者の依頼 2026-12-17。ブレイク予測の右）。候補ごとに、直近2か月の日足（ローソク足）と、日々の信用残
@@ -12,6 +12,10 @@ import { normalizeSupplyCode } from '../lib/supplyDemandData.js';
  * 実験155（docs/MODEL_ADOPTION_RULES.md §130-1）の後、運用者の依頼「有意差ありと出た2つの変数の推移のグラフを載せて」
  * 「推移のグラフは全部、株価と重ねて」→ 選択「右に株価の目盛り」「棒」: 売り残の前日比の棒の図を足し、2枚目からの図すべてに
  * 株価（終値）の灰色の線を右の目盛りで重ねる。
+ * 銘柄の並び（運用者の依頼 2026-12-17「推論対象銘柄かつブレイク予測タブのランキング順のほうが実用的です。（上のほうが最近に
+ * 予測された銘柄）」→ 選択「予測日ごとに順位を添える」）: ブレイク予測の候補だけを、予測日の新しい順・同じ日の中はブレイク予測の
+ * 一覧の順に並べ、プルダウンは予測日ごとの見出しの下に「n位 コード 銘柄名」で出す（src/lib/credit.js の creditChoices）。
+ * 開いたときは並びの一番上（信用残のデータがある最初の銘柄）を出し、ほかのタブで選んだ銘柄には合わせない（選択「並びの一番上」）。
  * データは stocks[].credit（scripts/credit_view.py。日次の更新で作る）。推定は無い（本物の公表値だけ）。
  * 予測モデルの学習・推論とは独立した表示。
  */
@@ -254,16 +258,15 @@ function Readout({ row, latest }) {
   );
 }
 
-export default function CreditView({ stocks = [], candidates = [], selectedId, onSelect }) {
+export default function CreditView({ stocks = [], candidates = [], onSelect }) {
   const choices = useMemo(() => creditChoices(stocks, candidates), [stocks, candidates]);
+  // このタブで選んだ銘柄。開いたときは並びの一番上（最新の予測日の上位から、信用残のデータがある最初の銘柄）で、ほかのタブで
+  // 選んだ銘柄には合わせない（運用者の選択 2026-12-17「並びの一番上」）。ここで選んだ銘柄はほかのタブへは今までどおり渡す
+  const [picked, setPicked] = useState(null);
   const [search, setSearch] = useState('');
   const [hover, setHover] = useState(null);
   const [chartsRef, width] = useWidth();
-  const selectedEntry = stocks.find((s) => s.id === selectedId);
-  const selectedCode = normalizeSupplyCode(selectedEntry?.jqCode || selectedEntry?.code || String(selectedId ?? '').replace(/^(jq-|pred:)/, ''));
-  const stock = choices.find((s) => s.id === selectedId)
-    || (selectedCode && choices.find((s) => normalizeSupplyCode(s.jqCode || s.code) === selectedCode))
-    || choices.find((s) => creditStatus(s) === 'ok') || choices[0];
+  const stock = choices.find((s) => s.id === picked) || choices.find((s) => creditStatus(s) === 'ok') || choices[0];
   const credits = useMemo(() => creditRows(stock?.credit), [stock]);
   const timeline = useMemo(() => creditTimeline(stock?.credit), [stock]);
   useEffect(() => setHover(null), [stock?.id]);
@@ -271,7 +274,9 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
   const latestIndex = latest ? timeline.findIndex((r) => r.date === latest.date) : timeline.length - 1;
   const lastCandle = [...timeline].reverse().find((r) => r.candle)?.candle;
   const filtered = choices.filter((s) => `${s.code} ${s.name}`.toLowerCase().includes(search.trim().toLowerCase()));
-  const options = stock && !filtered.includes(stock) ? [stock, ...filtered] : filtered;
+  // 検索に合わない銘柄でも、今選んでいる銘柄はその位置に残す（並びと見出しを崩さない）
+  const options = choices.filter((s) => s === stock || filtered.includes(s));
+  const groups = creditGroups(options);
   const ready = choices.filter((s) => creditStatus(s) === 'ok').length;
   const label = (s) => (creditStatus(s) === 'ok' ? '' : '（信用残のデータなし）');
   const shown = hover != null ? timeline[hover] : timeline[latestIndex];
@@ -319,16 +324,22 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
         </p>
         <div className="sd-controls">
           <label>銘柄を検索<input aria-label="信用取引の銘柄検索" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="証券コード・銘柄名" /></label>
-          <label className="sd-stock-select">銘柄<select aria-label="信用取引の銘柄" value={stock?.id || ''} onChange={(e) => onSelect(e.target.value)}>
+          <label className="sd-stock-select">銘柄<select aria-label="信用取引の銘柄" value={stock?.id || ''}
+            onChange={(e) => { setPicked(e.target.value); onSelect?.(e.target.value); }}>
             {!options.length && <option value="">該当する銘柄がありません</option>}
-            {options.map((s) => <option key={s.id} value={s.id}>{s.code} {s.name}{label(s)}</option>)}
+            {groups.map((g) => (
+              <optgroup key={g.date} label={`${fmtDate(g.date)} の予測（候補 ${g.n}銘柄）`}>
+                {g.items.map((s) => <option key={s.id} value={s.id}>{s.predOrder}位 {s.code} {s.name}{label(s)}</option>)}
+              </optgroup>
+            ))}
           </select></label>
         </div>
+        <p className="cr-order-note">ブレイク予測の候補を、予測日の新しい順に、同じ日の中はブレイク予測の一覧の順位で並べています。2日以上候補になった銘柄は新しい日に出します。</p>
         {search && filtered.length === 0 && <p role="status">検索条件に一致する銘柄がありません。</p>}
       </section>
 
       {!stock ? (
-        <section className="card" role="status"><p>銘柄がありません。</p></section>
+        <section className="card" role="status"><p>ブレイク予測の候補がありません（予測のデータを読み込めないときも出ません）。</p></section>
       ) : !credits.length ? (
         <section className="card" role="status">
           <h3>{stock.code} {stock.name}</h3>

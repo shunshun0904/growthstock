@@ -376,14 +376,49 @@ console.log('\n== 信用取引 ==');
 // 選択「ローソク足」「平均建値の線を重ねる」。合成データ（tests/fixtures/synthetic-stocks.json の credit。scripts/credit_view.py で
 // 作った作り物。9/25〜12/11 の日足と 12/10 までの信用残から、2か月の窓で 10/12 より後だけ）: A は信用残の最新の日（12/10）に
 // 買い方 +10.0%・売り方 +4.3%・信用倍率 4.00倍・買い残 200,000株・2.00億円、株価の最新の日（12/11）の終値 1,110円。日足は45日
-// （陽線・陰線が交互）、信用残は44日。B は最後の5日が売り残 0株（売り方の損益率と信用倍率は出さない）。C はデータなし
+// （陽線・陰線が交互）、信用残は44日。B は最後の5日が売り残 0株（売り方の損益率と信用倍率は出さない）。C はデータなし（予測の
+// 候補でないので、このタブには出ない）
+// 銘柄の並び（運用者の依頼 2026-12-17「推論対象銘柄かつブレイク予測タブのランキング順のほうが実用的です。（上のほうが最近に
+// 予測された銘柄）」→ 選択「予測日ごとに順位を添える」）: ブレイク予測の候補だけを、予測日の新しい順・その日の一覧の順に出す。
+// 合成の予測データ（2026-09-11 の5件）に、画面の銘柄 A・B を候補にした前の日（09-10）を足したものに、このタブの間だけ差し替える。
+// 09-10 の一覧の順は A（3本とも95）・B（最小90）。B は 09-11 にも候補（最小20。その日の6位）なので 09-11 に1回だけ出る。
+// 画面の銘柄 C は候補でないので出さない
+const crPredFixture = JSON.parse(fs.readFileSync(PRED_FIXTURE, 'utf-8'));
+const crCand = (code, date, pcts, score) => ({
+  code, jqCode: `${code}0`, name: `テスト銘柄${{ '0001': 'A', '0002': 'B' }[code]}`, date, score, rankInDay: 1, nInDay: 1,
+  byModel: Object.fromEntries(Object.entries(pcts).map(([m, p]) => [m, { score: 0.1, pctHistorical: p }])),
+});
+crPredFixture.dates = ['2026-09-10', ...crPredFixture.dates];
+crPredFixture.candidates = [
+  ...crPredFixture.candidates,
+  crCand('0002', '2026-09-11', { lgbm: 20, xgb: 20, cat: 20 }, 0.2),
+  crCand('0002', '2026-09-10', { lgbm: 90, xgb: 99, cat: 99 }, 0.5),
+  crCand('0001', '2026-09-10', { lgbm: 95, xgb: 95, cat: 95 }, 0.4),
+];
+const crExpected = (await import('../src/lib/strategy.js')).orderRows(crPredFixture.candidates.filter((c) => c.date === '2026-09-11'));
+const crLabel = (c) => `${c.order}位 ${c.code} ${c.name}${c.code === '0002' ? '' : '（信用残のデータなし）'}`;
+await page.route('**/data/predictions.json*', (route) => route.fulfill({ json: crPredFixture }));
+await page.reload({ waitUntil: 'networkidle' });
 await page.getByRole('tab', { name: '信用取引', exact: true }).click();
 await page.waitForSelector('.credit-view', { timeout: 10000 });
 const crSelect = page.getByLabel('信用取引の銘柄', { exact: true });
-const crOptions = await crSelect.locator('option').allTextContents();
-check(crOptions.length === 8 && crOptions.filter((t) => t.includes('（信用残のデータなし）')).length === 6,
-      `信用取引: 銘柄は画面の3つと予測の候補5つ（データの無い6つにはそう書く） (実際: ${crOptions.length}件)`);
-await crSelect.selectOption({ label: '0001 テスト銘柄A' });
+const crGroups = await crSelect.locator('optgroup').evaluateAll((gs) => gs.map((g) => ({
+  label: g.label, options: [...g.querySelectorAll('option')].map((o) => o.textContent),
+})));
+check(crGroups.length === 2 && crGroups[0].label === '2026/09/11 の予測（候補 6銘柄）' && crGroups[1].label === '2026/09/10 の予測（候補 2銘柄）',
+      `信用取引: 予測日ごとの見出しで新しい日が上 (実際: ${crGroups.map((g) => g.label).join(' / ')})`);
+check(crExpected.find((c) => c.code === '0002')?.order === 6 && crGroups[0]?.options.join('|') === crExpected.map(crLabel).join('|'),
+      `信用取引: 09-11 はブレイク予測の一覧と同じ順・順位を添える（B は 6位。データの無い候補にはそう書く） (実際: ${crGroups[0]?.options.join(' / ')})`);
+check(crGroups[1]?.options.join('|') === '1位 0001 テスト銘柄A',
+      `信用取引: 09-10 は A（1位）だけ（2位の B は新しい日に出したので出さない） (実際: ${crGroups[1]?.options.join(' / ')})`);
+const crAllOptions = await crSelect.locator('option').allTextContents();
+check(crAllOptions.length === 7 && !crAllOptions.some((t) => t.includes('テスト銘柄C')),
+      `信用取引: 候補でない画面の銘柄（C）は出さない（7件） (実際: ${crAllOptions.length}件)`);
+// 開いたときは並びの一番上のデータのある候補（09-11 の B）。アプリ全体で選んでいる銘柄（読み込み直後は総合スコアが一番高い A）
+// には合わせない（運用者の選択 2026-12-17「並びの一番上」）
+const crValueB = await crSelect.locator('option', { hasText: '0002 テスト銘柄B' }).getAttribute('value');
+check((await crSelect.inputValue()) === crValueB, '信用取引: 開いたときは並びの一番上のデータのある候補（09-11 の B）');
+await crSelect.selectOption({ label: '1位 0001 テスト銘柄A' });
 await page.waitForSelector('.cr-tiles');
 const crTiles = await page.locator('.cr-tiles').innerText();
 check(crTiles.includes('+10.0%') && crTiles.includes('+4.3%') && crTiles.includes('4.00倍'),
@@ -438,14 +473,19 @@ const chgCol = crHead.indexOf('売り残の前日比');
 const chgCells = await page.locator('.cr-table tbody tr').evaluateAll((trs, i) => trs.map((tr) => tr.cells[i]?.textContent || ''), chgCol);
 check(chgCol > 0 && chgCells[0] === '—' && chgCells[1] === '+0.7%' && chgCells[chgCells.length - 1] === '—',
       `信用取引: 表に売り残の前日比の列（最新の日は未公表・最初の日は前が無いので —） (実際: ${chgCol} / ${chgCells.slice(0, 2).join(',')}…${chgCells[chgCells.length - 1]})`);
-await crSelect.selectOption({ label: '0002 テスト銘柄B' });
+await crSelect.selectOption({ label: `${crExpected.find((c) => c.code === '0002').order}位 0002 テスト銘柄B` });
 const crTilesB = await page.locator('.cr-tiles').innerText();
 check(crTilesB.includes('前の基準日 2026-12-09 の売り残が 0株'), '信用取引: B は前の基準日の売り残が 0株なので前日比を出さない');
 check(crTilesB.includes('-14.3%') && crTilesB.includes('売り残 0株'), `信用取引: B は買い方 -14.3%、売り残 0株は信用倍率を出さない (実際: ${crTilesB.replace(/\s+/g, ' ').slice(0, 160)})`);
-await crSelect.selectOption({ label: '0003 テスト銘柄C（信用残のデータなし）' });
+await crSelect.selectOption({ label: crLabel(crExpected[0]) });              // 09-11 の1位（合成の予測データの候補。詳細なし）
 check(((await page.locator('.credit-view').textContent()) || '').includes('信用残のデータはまだありません'),
       '信用取引: データの無い銘柄は理由を出す（0 で埋めない）');
-await crSelect.selectOption({ label: '0001 テスト銘柄A' });
+await page.getByLabel('信用取引の銘柄検索', { exact: true }).fill('テスト銘柄A');
+const crSearched = await crSelect.locator('option').allTextContents();
+check(crSearched.join('|') === `${crLabel(crExpected[0])}|1位 0001 テスト銘柄A`,
+      `信用取引: 検索しても、選んでいる銘柄はその位置（09-11 の1位）に残す (実際: ${crSearched.join(' / ')})`);
+await page.getByLabel('信用取引の銘柄検索', { exact: true }).fill('');
+await crSelect.selectOption({ label: '1位 0001 テスト銘柄A' });
 await page.waitForSelector('.cr-tiles');
 await page.screenshot({ path: path.join(SHOTS, 'screenshot-credit.png'), fullPage: true });
 await page.setViewportSize({ width: 390, height: 844 });
@@ -455,6 +495,17 @@ const crMobileW = await page.locator('.cr-chart svg').first().evaluate((el) => e
 check(crMobileW <= 390 && crMobileW > 200, `信用取引: スマホでは図を画面の幅で描く (実際: ${Math.round(crMobileW)}px)`);
 await page.screenshot({ path: path.join(SHOTS, 'screenshot-credit-mobile.png'), fullPage: true });
 await page.setViewportSize({ width: 1440, height: 1000 });
+// A を選んだままほかのタブへ行って戻ると、また並びの一番上（B）から
+await page.getByRole('tab', { name: 'タイムマシーン' }).click();
+await page.getByRole('tab', { name: '信用取引', exact: true }).click();
+await page.waitForSelector('.cr-tiles');
+check((await page.getByLabel('信用取引の銘柄', { exact: true }).inputValue()) === crValueB,
+      '信用取引: ほかのタブから戻ると、また並びの一番上（B）を出す');
+// 予測データを合成のもの（2026-09-11 の5件）に戻す（後の確かめは5件の前提）
+await page.unroute('**/data/predictions.json*');
+await page.reload({ waitUntil: 'networkidle' });
+await page.waitForSelector('.pred-row', { timeout: 15000 });
+check((await page.locator('.pred-row').count()) === 5, '信用取引の後: 予測データを合成の5件に戻した');
 await page.getByRole('tab', { name: 'タイムマシーン' }).click();
 
 console.log('\n== 隠したタブ ==');
