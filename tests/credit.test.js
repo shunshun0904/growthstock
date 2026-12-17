@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   creditChoices, creditPrices, creditRows, creditTimeline, latestRow, linearTicks, logTicks, monthTicks, niceStep, pct,
-  ratioText, sharesUnit, shortChangeNote, tickText, yenText, yenUnit,
+  ratioText, robustRange, sharesUnit, shortChangeNote, tickText, yenText, yenUnit,
 } from '../src/lib/credit.js';
 
 const COLUMNS = ['date', 'publishedOn', 'priceDate', 'close', 'longShares', 'longValue', 'shortShares', 'shortValue',
@@ -42,6 +42,17 @@ test('short change is against the previous balance date; not shown when it canno
   assert.equal(shortChangeNote(rows[1]), '前の基準日 2026-10-01 から');
   assert.equal(shortChangeNote(rows[3]), '前の基準日 2026-10-05 の売り残が 0株');
   assert.equal(shortChangeNote(null), null);
+});
+
+test('bar range leaves out extreme days but always keeps zero', () => {
+  // 売り残の前日比の棒の目盛り。小さな売り残からの急増（+3,890%）に合わせると、ほかの日の棒がつぶれる
+  const r = robustRange([0.01, -0.02, 0.03, 0, -0.01, 0.02, 38.9]);
+  assert.equal(r.lo, -0.02);
+  assert.ok(Math.abs(r.hi - 0.115) < 1e-12);                  // 四分位 0.025 + 四分位範囲 0.03 × 3
+  assert.deepEqual(robustRange([]), { lo: 0, hi: 0 });
+  assert.deepEqual(robustRange([0, 0, 0, 0, 0.5]), { lo: 0, hi: 0.5 });   // 四分位範囲 0 なら全体の範囲
+  assert.deepEqual(robustRange([0.2, 0.3]), { lo: 0, hi: 0.3 });          // 0 を必ず含める
+  assert.deepEqual(robustRange([null, NaN, -0.1]), { lo: -0.1, hi: 0 });
 });
 
 test('only status ok is drawn; broken rows are dropped', () => {

@@ -115,6 +115,14 @@
 .cr-candle-up rect { fill: var(--bg-card); stroke: #c8d0dc; stroke-width: 1.2; }
 .cr-candle-down rect { fill: #6b778a; stroke: #6b778a; stroke-width: 1; }
 .cr-key-candle::before { width: 8px; height: 12px; border: 1.2px solid #c8d0dc; background: transparent; border-radius: 1px; }
+/* 推移の図に重ねる株価（運用者の選択 2026-12-17「右に株価の目盛り」）。色を使わない灰色で、右の目盛りも同じ灰色 */
+.cr-key-price::before { height: 2px; background: #c8d0dc; }
+.cr-price-line { stroke: #c8d0dc; stroke-width: 1.5; opacity: .85; }
+.cr-price-dot { fill: #c8d0dc; }
+.cr-tick-price { fill: #c8d0dc; }
+/* 売り残の前日比の棒。目盛りの外は端で切って ▲▼ */
+.cr-bar-cut { fill: var(--text); }
+.cr-flag { display: inline-block; margin-left: 8px; padding: 0 7px; border: 1px solid var(--text-faint); border-radius: 999px; color: var(--text); font-size: 11px; vertical-align: 1px; }
 .cr-table { font-variant-numeric: tabular-nums; }
 .cr-table th, .cr-table td { white-space: nowrap; }
 

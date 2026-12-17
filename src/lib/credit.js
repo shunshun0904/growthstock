@@ -36,6 +36,28 @@ export function creditRows(credit) {
   });
 }
 
+/**
+ * 棒の図の目盛りの範囲。極端な日（小さな売り残からの急増など。実データで +3,800% を超える日がある）に目盛りを
+ * 合わせると、ほかの日の棒がつぶれる。四分位の外へ四分位範囲の k 倍までに収め、それを越える日だけを端で切る。
+ * 0 は必ず含める。四分位範囲が 0（ほとんど同じ値）なら全体の範囲を使う
+ */
+export function robustRange(values, k = 3) {
+  const v = values.filter(finite).sort((a, b) => a - b);
+  if (!v.length) return { lo: 0, hi: 0 };
+  const q = (p) => {
+    const i = (v.length - 1) * p;
+    const a = Math.floor(i);
+    const b = Math.ceil(i);
+    return v[a] + (v[b] - v[a]) * (i - a);
+  };
+  const q1 = q(0.25);
+  const q3 = q(0.75);
+  const iqr = q3 - q1;
+  const lo = iqr > 0 ? Math.max(v[0], q1 - k * iqr) : v[0];
+  const hi = iqr > 0 ? Math.min(v[v.length - 1], q3 + k * iqr) : v[v.length - 1];
+  return { lo: Math.min(0, lo), hi: Math.max(0, hi) };
+}
+
 /** 売り残の前日比のタイルの添え書き（何と比べたか。比べられないときはその理由） */
 export function shortChangeNote(row) {
   if (!row) return null;
