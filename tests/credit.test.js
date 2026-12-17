@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   creditChoices, creditPrices, creditRows, creditTimeline, latestRow, linearTicks, logTicks, monthTicks, niceStep, pct,
-  ratioText, sharesUnit, tickText, yenText, yenUnit,
+  ratioText, sharesUnit, shortChangeNote, tickText, yenText, yenUnit,
 } from '../src/lib/credit.js';
 
 const COLUMNS = ['date', 'publishedOn', 'priceDate', 'close', 'longShares', 'longValue', 'shortShares', 'shortValue',
@@ -21,6 +21,27 @@ test('rows become objects in date order with average prices; nothing is invented
   assert.equal(rows[1].shortAvg, null);          // 売り残 0 株は平均建値を出さない（0 で埋めない）
   assert.equal(rows[1].shortPnl, null);
   assert.equal(rows[1].creditRatio, null);
+});
+
+test('short change is against the previous balance date; not shown when it cannot be compared', () => {
+  // 売り残の前日比（実験155 の short_chg_1 と同じ定義）。株数は最新の単位で届く
+  const data = [
+    ['2026-10-01', null, null, 100, 0, 0, 100, 10000, null, null, null],
+    ['2026-10-02', null, null, 100, 0, 0, 120, 12000, null, null, null],
+    ['2026-10-05', null, null, 100, 0, 0, 0, 0, null, null, null],
+    ['2026-10-06', null, null, 100, 0, 0, 50, 5000, null, null, null],
+  ];
+  const rows = creditRows(credit(data));
+  assert.equal(rows[0].shortChg1, null);                       // 表示の期間の最初の日は前の行が無い
+  assert.ok(Math.abs(rows[1].shortChg1 - 0.2) < 1e-12);
+  assert.equal(rows[2].shortChg1, -1);                         // 売り残が 0 株になった日は −100%
+  assert.equal(rows[3].shortChg1, null);                       // 前の基準日が 0 株なら比べない（無限大にしない）
+  assert.deepEqual(creditRows(credit([...data].reverse())).map((r) => r.shortChg1), rows.map((r) => r.shortChg1));
+  assert.equal(pct(rows[2].shortChg1), '-100.0%');
+  assert.equal(shortChangeNote(rows[0]), '前の基準日は表示の期間より前');
+  assert.equal(shortChangeNote(rows[1]), '前の基準日 2026-10-01 から');
+  assert.equal(shortChangeNote(rows[3]), '前の基準日 2026-10-05 の売り残が 0株');
+  assert.equal(shortChangeNote(null), null);
 });
 
 test('only status ok is drawn; broken rows are dropped', () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   creditChoices, creditRows, creditStatus, creditTimeline, finite, latestRow, linearTicks, logTicks, monthTicks, pct,
-  priceText, ratioText, sharesText, sharesUnit, tickText, yenText, yenUnit,
+  priceText, ratioText, sharesText, sharesUnit, shortChangeNote, tickText, yenText, yenUnit,
 } from '../lib/credit.js';
 import { normalizeSupplyCode } from '../lib/supplyDemandData.js';
 
@@ -195,7 +195,7 @@ function Readout({ row, latest }) {
           <span className="cr-key" style={{ '--c': LONG }}>買い方 {pct(c.longPnl)}（平均建値 {priceText(c.longAvg)}）</span>
           <span className="cr-key" style={{ '--c': SHORT }}>売り方 {pct(c.shortPnl)}（平均建値 {priceText(c.shortAvg)}）</span>
           <span>買い残 {sharesText(c.longShares)}・{yenText(c.longValue)}</span>
-          <span>売り残 {sharesText(c.shortShares)}・{yenText(c.shortValue)}</span>
+          <span>売り残 {sharesText(c.shortShares)}・{yenText(c.shortValue)}（前日比 {pct(c.shortChg1)}）</span>
           <span>信用倍率 {ratioText(c.creditRatio)}</span>
         </>
       ) : <span>この日の信用残はまだ公表されていません（公表は翌営業日）</span>}
@@ -296,6 +296,7 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
                 sub={finite(latest?.shortShares) && latest.shortShares === 0 ? '売り残 0株' : null} />
               <Tile label="買い残" value={sharesText(latest?.longShares)} sub={yenText(latest?.longValue)} />
               <Tile label="売り残" value={sharesText(latest?.shortShares)} sub={yenText(latest?.shortValue)} />
+              <Tile label="売り残の前日比" value={pct(latest?.shortChg1)} sub={shortChangeNote(latest)} />
               <Tile label="株価（終値）" value={priceText(lastCandle?.close)} sub={lastCandle ? `${lastCandle.date} の終値` : null} />
             </div>
           </section>
@@ -329,7 +330,7 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
                   <thead><tr>
                     <th>日付</th><th>始値</th><th>高値</th><th>安値</th><th>終値</th><th>信用残の公表日</th>
                     <th>買い方の評価損益率</th><th>売り方の評価損益率</th><th>信用倍率</th>
-                    <th>買い残（株）</th><th>買い残（金額）</th><th>売り残（株）</th><th>売り残（金額）</th>
+                    <th>買い残（株）</th><th>買い残（金額）</th><th>売り残（株）</th><th>売り残の前日比</th><th>売り残（金額）</th>
                   </tr></thead>
                   <tbody>
                     {[...timeline].reverse().map((r) => {
@@ -343,7 +344,7 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
                           <td>{c ? (c.publishedOn || '—') : '未公表'}</td>
                           <td>{pct(c?.longPnl)}</td><td>{pct(c?.shortPnl)}</td><td>{ratioText(c?.creditRatio)}</td>
                           <td>{sharesText(c?.longShares)}</td><td>{yenText(c?.longValue)}</td>
-                          <td>{sharesText(c?.shortShares)}</td><td>{yenText(c?.shortValue)}</td>
+                          <td>{sharesText(c?.shortShares)}</td><td>{pct(c?.shortChg1)}</td><td>{yenText(c?.shortValue)}</td>
                         </tr>
                       );
                     })}
@@ -362,6 +363,7 @@ export default function CreditView({ stocks = [], candidates = [], selectedId, o
         <p>一般に「信用評価損益率」というと、市場全体の信用買いの評価損益 ÷ 買い残の金額（約定代金）の値（日本経済新聞に週1回載る QUICK の値や、証券会社が自社の顧客の建玉で出す値など）を指します。このタブの買い方の評価損益率は、同じ式を銘柄ごとに当てたものです（銘柄ごとの値は公表されていません）。公表値とは、対象の建玉や取得金額の出し方が違うので、数字は一致しません。「−20% 前後で底」といった目安も、市場全体の値について言われているものです。売り方の評価損益率は、一般の信用評価損益率（買い方の指標）には無い、追加の情報です。</p>
         <p>信用残の金額は建てたときの約定代金で、日々の値洗いはしません。評価損益率に手数料・金利・貸株料・逆日歩は入っていません。制度信用と一般信用の合計です。信用残の公表は基準日の翌営業日なので、最新の株価の日の信用残はまだありません。</p>
         <p>値段と株数は、株式分割・併合をそろえて最新の株価の日の単位で表示します（損益率・信用倍率は単位によりません）。売り残が 0 株の日は、売り方の評価損益率と信用倍率を出しません。信用倍率の図は、桁が大きく動くので対数目盛りです。</p>
+        <p>売り残の前日比 ＝ 売り残（株数）÷ 1つ前の基準日の売り残 − 1 です（株数は最新の単位にそろえた値。1つ前の基準日の売り残が 0 株のときと、表示の期間の最初の日は出しません）。実験155（候補 365件・うち +10% に届いた 52件。候補日 2026-09-28〜11-17）で、+10% に届いた候補は届かなかった候補より、売り残の前日比が小さい（売り残が減っていた）ことが多く（AUC 0.33）、同じ日の候補どうしで比べても、直近20日の値上がりを除いても同じ向きでした。2か月弱の1つの相場の局面だけで確かめたもので、原因かどうかは分かりません。予測や買いの規則には使っていません。</p>
         <p>信用残の金額は 2026-09-25 申込分から公表されています。予測モデルの学習・推論とは独立した表示です。</p>
         <p>出典：<a href="https://jpx-jquants.com/ja/spec/mkt-margin-int" target="_blank" rel="noreferrer">J-Quants 信用取引残高</a>・日次株価。</p>
       </section>

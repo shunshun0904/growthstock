@@ -391,6 +391,8 @@ check(crTiles.includes('+10.0%') && crTiles.includes('+4.3%') && crTiles.include
 check(crTiles.includes('200,000株') && crTiles.includes('2.00億円') && crTiles.includes('平均建値 1,000円'),
       '信用取引: 買い残の株数・金額・平均建値');
 check(crTiles.includes('1,110円') && crTiles.includes('2026-12-11 の終値'), '信用取引: 株価は日足の最新の日の終値');
+check(crTiles.includes('売り残の前日比') && crTiles.includes('+0.7%') && crTiles.includes('前の基準日 2026-12-09 から'),
+      `信用取引: 売り残の前日比（前の基準日からの増減率。実験155） (実際: ${crTiles.replace(/\s+/g, ' ').slice(0, 200)})`);
 check((await page.locator('.cr-chart svg').count()) === 5, '信用取引: 図は5枚（株価・評価損益率・株数・金額・信用倍率）');
 check((await page.locator('.cr-chart').first().locator('figcaption').innerText()).includes('株価（日足）と平均建値'),
       '信用取引: 一番上は株価（日足）と平均建値の図');
@@ -403,6 +405,7 @@ check((await page.locator('.cr-chart figcaption').allTextContents()).join('|').i
 const crReadout0 = await page.locator('.cr-readout').innerText();
 check(crReadout0.includes('2026-12-10') && crReadout0.includes('最新の信用残') && crReadout0.includes('始'),
       '信用取引: 何もしないときは最新の信用残の日の値（その日の株価も）を出す');
+check(crReadout0.includes('前日比 +0.7%'), '信用取引: 読み取りの行にも売り残の前日比を出す');
 await page.locator('.cr-charts').focus();
 await page.keyboard.press('ArrowLeft');
 const crReadout1 = await page.locator('.cr-readout').innerText();
@@ -421,8 +424,14 @@ await page.locator('.credit-view details summary').click();
 check((await page.locator('.cr-table tbody tr').count()) === 45, '信用取引: 表は日ごとに45行（直近2か月）');
 const crTop = (await page.locator('.cr-table tbody tr').first().textContent()) || '';
 check(crTop.includes('2026-12-11') && crTop.includes('未公表') && crTop.includes('1,110円'), '信用取引: 表は新しい日が上で、最新の日は株価だけ');
+const crHead = await page.locator('.cr-table thead th').allTextContents();
+const chgCol = crHead.indexOf('売り残の前日比');
+const chgCells = await page.locator('.cr-table tbody tr').evaluateAll((trs, i) => trs.map((tr) => tr.cells[i]?.textContent || ''), chgCol);
+check(chgCol > 0 && chgCells[0] === '—' && chgCells[1] === '+0.7%' && chgCells[chgCells.length - 1] === '—',
+      `信用取引: 表に売り残の前日比の列（最新の日は未公表・最初の日は前が無いので —） (実際: ${chgCol} / ${chgCells.slice(0, 2).join(',')}…${chgCells[chgCells.length - 1]})`);
 await crSelect.selectOption({ label: '0002 テスト銘柄B' });
 const crTilesB = await page.locator('.cr-tiles').innerText();
+check(crTilesB.includes('前の基準日 2026-12-09 の売り残が 0株'), '信用取引: B は前の基準日の売り残が 0株なので前日比を出さない');
 check(crTilesB.includes('-14.3%') && crTilesB.includes('売り残 0株'), `信用取引: B は買い方 -14.3%、売り残 0株は信用倍率を出さない (実際: ${crTilesB.replace(/\s+/g, ' ').slice(0, 160)})`);
 await crSelect.selectOption({ label: '0003 テスト銘柄C（信用残のデータなし）' });
 check(((await page.locator('.credit-view').textContent()) || '').includes('信用残のデータはまだありません'),

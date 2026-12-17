@@ -7,11 +7,15 @@ import { DASH, fmt, fmtInt } from './format.js';
 
 export const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
-/** stocks[].credit の行（列の並び + 配列）を、基準日の古い順のオブジェクトにする。status が ok でなければ空 */
+/**
+ * stocks[].credit の行（列の並び + 配列）を、基準日の古い順のオブジェクトにする。status が ok でなければ空。
+ * 売り残の前日比（shortChg1）は1つ前の基準日の行からの増減率（実験155 の short_chg_1 と同じ定義。株数はどちらも
+ * 最新の単位なので分割をまたいでもそろう）。1つ前の行が無い（直近2か月の最初の日）か、その売り残が 0 株なら出さない
+ */
 export function creditRows(credit) {
   if (!credit || credit.status !== 'ok' || !Array.isArray(credit.rows) || !Array.isArray(credit.columns)) return [];
   const cols = credit.columns;
-  return credit.rows
+  const rows = credit.rows
     .map((r) => Object.fromEntries(cols.map((c, i) => [c, Array.isArray(r) ? (r[i] ?? null) : null])))
     .filter((r) => typeof r.date === 'string' && r.date.length >= 10)
     .sort((a, b) => a.date.localeCompare(b.date))
@@ -20,6 +24,25 @@ export function creditRows(credit) {
       longAvg: finite(r.longValue) && finite(r.longShares) && r.longShares > 0 && r.longValue > 0 ? r.longValue / r.longShares : null,
       shortAvg: finite(r.shortValue) && finite(r.shortShares) && r.shortShares > 0 && r.shortValue > 0 ? r.shortValue / r.shortShares : null,
     }));
+  return rows.map((r, i) => {
+    const prev = i > 0 ? rows[i - 1] : null;
+    const comparable = prev && finite(prev.shortShares) && prev.shortShares > 0 && finite(r.shortShares);
+    return {
+      ...r,
+      shortPrevDate: prev ? prev.date : null,
+      shortPrevShares: prev && finite(prev.shortShares) ? prev.shortShares : null,
+      shortChg1: comparable ? r.shortShares / prev.shortShares - 1 : null,
+    };
+  });
+}
+
+/** 売り残の前日比のタイルの添え書き（何と比べたか。比べられないときはその理由） */
+export function shortChangeNote(row) {
+  if (!row) return null;
+  if (!row.shortPrevDate) return '前の基準日は表示の期間より前';
+  if (finite(row.shortChg1)) return `前の基準日 ${row.shortPrevDate} から`;
+  if (row.shortPrevShares === 0) return `前の基準日 ${row.shortPrevDate} の売り残が 0株`;
+  return `前の基準日 ${row.shortPrevDate} の売り残が無い`;
 }
 
 /** stocks[].credit の日足（priceColumns + prices）を、日付の古い順のオブジェクトにする。値段の欠けた日は落とす */
