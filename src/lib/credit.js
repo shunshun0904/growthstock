@@ -1,0 +1,150 @@
+/**
+ * 信用取引タブの計算（表示専用）。データは stocks[].credit（scripts/credit_view.py。2026-09-25 からの日々の信用残）。
+ * 値は作り直さない。行を読み、図の目盛りと表示の書式を決めるだけ。
+ */
+import { normalizeSupplyCode } from './supplyDemandData.js';
+import { DASH, fmt, fmtInt } from './format.js';
+
+export const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+
+/** stocks[].credit の行（列の並び + 配列）を、基準日の古い順のオブジェクトにする。status が ok でなければ空 */
+export function creditRows(credit) {
+  if (!credit || credit.status !== 'ok' || !Array.isArray(credit.rows) || !Array.isArray(credit.columns)) return [];
+  const cols = credit.columns;
+  return credit.rows
+    .map((r) => Object.fromEntries(cols.map((c, i) => [c, Array.isArray(r) ? (r[i] ?? null) : null])))
+    .filter((r) => typeof r.date === 'string' && r.date.length >= 10)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((r) => ({
+      ...r,
+      longAvg: finite(r.longValue) && finite(r.longShares) && r.longShares > 0 && r.longValue > 0 ? r.longValue / r.longShares : null,
+      shortAvg: finite(r.shortValue) && finite(r.shortShares) && r.shortShares > 0 && r.shortValue > 0 ? r.shortValue / r.shortShares : null,
+    }));
+}
+
+export const creditStatus = (stock) => stock?.credit?.status ?? null;
+
+/** 選べる銘柄（画面の銘柄と予測の候補。同じ番号は信用残のデータがある方）。番号の順 */
+export function creditChoices(stocks = [], candidates = []) {
+  const byCode = new Map();
+  const key = (s) => normalizeSupplyCode(s.jqCode || s.code) || String(s.jqCode || s.code);
+  for (const s of stocks) {
+    const k = key(s);
+    const prev = byCode.get(k);
+    if (!prev || (creditStatus(prev) !== 'ok' && creditStatus(s) === 'ok')) byCode.set(k, s);
+  }
+  for (const c of candidates) {
+    const k = key(c);
+    if (!byCode.has(k)) byCode.set(k, { ...c, id: `pred:${k}` });
+  }
+  return [...byCode.values()].sort((a, b) => String(a.code).localeCompare(String(b.code), 'ja'));
+}
+
+/** 目盛りの刻み（1・2・5 × 10 の累乗） */
+export function niceStep(range, count = 4) {
+  const raw = Math.abs(range) / Math.max(1, count);
+  if (!(raw > 0)) return 1;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const norm = raw / mag;
+  return (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
+}
+
+/** 線形の目盛り。include の値（0 など）を必ず範囲に入れる */
+export function linearTicks(values, { include = [], count = 4 } = {}) {
+  const v = [...values.filter(finite), ...include.filter(finite)];
+  if (!v.length) return { min: 0, max: 1, ticks: [0, 1] };
+  let lo = Math.min(...v);
+  let hi = Math.max(...v);
+  if (lo === hi) {
+    const pad = Math.abs(lo) * 0.1 || 1;
+    lo -= pad;
+    hi += pad;
+  }
+  const step = niceStep(hi - lo, count);
+  const min = Math.floor(lo / step) * step;
+  const max = Math.ceil(hi / step) * step;
+  const ticks = [];
+  for (let t = min; t <= max + step / 2; t += step) ticks.push(Number(t.toPrecision(12)));
+  return { min, max, ticks };
+}
+
+/** 対数の目盛り（正の値だけ）。1・2・5 の刻みで、多すぎれば 10 の累乗だけ */
+export function logTicks(values, { include = [] } = {}) {
+  const v = [...values, ...include].filter((x) => finite(x) && x > 0);
+  if (!v.length) return { min: 0.5, max: 2, ticks: [0.5, 1, 2] };
+  let lo = Math.min(...v) / 1.2;
+  let hi = Math.max(...v) * 1.2;
+  if (hi / lo < 4) {
+    const mid = Math.sqrt(lo * hi);
+    lo = mid / 2;
+    hi = mid * 2;
+  }
+  const ticks = [];
+  for (let e = Math.floor(Math.log10(lo)); e <= Math.ceil(Math.log10(hi)); e += 1) {
+    for (const m of [1, 2, 5]) {
+      const t = Number((m * 10 ** e).toPrecision(12));
+      if (t >= lo && t <= hi) ticks.push(t);
+    }
+  }
+  const sparse = ticks.length > 7 ? ticks.filter((t) => Math.abs(Math.log10(t) - Math.round(Math.log10(t))) < 1e-9) : ticks;
+  return { min: lo, max: hi, ticks: sparse.length >= 2 ? sparse : ticks };
+}
+
+/** 月の初めの営業日の位置（横軸の目盛り）。年が変わる月は年も書く */
+export function monthTicks(dates) {
+  const out = [];
+  let prev = null;
+  dates.forEach((d, i) => {
+    const ym = d.slice(0, 7);
+    if (ym !== prev) {
+      if (prev !== null) {
+        const [y, m] = ym.split('-').map(Number);
+        out.push({ index: i, label: m === 1 ? `${y}年1月` : `${m}月` });
+      }
+      prev = ym;
+    }
+  });
+  return out;
+}
+
+/** 株数の単位（目盛りの最大で決める） */
+export function sharesUnit(max) {
+  if (finite(max) && max >= 1e8) return { div: 1e8, label: '億株' };
+  if (finite(max) && max >= 1e4) return { div: 1e4, label: '万株' };
+  return { div: 1, label: '株' };
+}
+
+/** 金額の単位（目盛りの最大で決める） */
+export function yenUnit(max) {
+  if (finite(max) && max >= 1e8) return { div: 1e8, label: '億円' };
+  return { div: 1e6, label: '百万円' };
+}
+
+export const pct = (v, digits = 1) => (finite(v) ? `${v > 0 ? '+' : ''}${fmt(v * 100, digits)}%` : DASH);
+export const ratioText = (v) => (finite(v) ? (v >= 100 ? `${fmtInt(v)}倍` : `${fmt(v, 2)}倍`) : DASH);
+export const sharesText = (v) => (finite(v) ? `${fmtInt(v)}株` : DASH);
+export function yenText(v) {
+  if (!finite(v)) return DASH;
+  if (Math.abs(v) >= 1e8) return `${fmt(v / 1e8, 2)}億円`;
+  if (Math.abs(v) >= 1e6) return `${fmt(v / 1e6, 1)}百万円`;
+  return `${fmtInt(v)}円`;
+}
+export const priceText = (v) => (finite(v) ? `${fmt(v, v >= 1000 ? 0 : 1)}円` : DASH);
+
+/** 目盛りの数字（単位は軸の見出しに書く） */
+export function tickText(v, kind, unit) {
+  if (!finite(v)) return '';
+  if (kind === 'pct') return `${v > 0 ? '+' : ''}${Number((v * 100).toPrecision(6))}%`;
+  if (kind === 'ratio') return v >= 1 ? `${Number(v.toPrecision(6))}` : `${Number(v.toPrecision(3))}`;
+  const x = v / (unit?.div || 1);
+  return Number(x.toPrecision(6)).toLocaleString('ja-JP', { maximumFractionDigits: 2 });
+}
+
+/** 最新の行（損益率か株数のある最後の基準日） */
+export function latestRow(rows) {
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const r = rows[i];
+    if (finite(r.longShares) || finite(r.shortShares)) return r;
+  }
+  return null;
+}

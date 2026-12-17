@@ -58,6 +58,7 @@ import urllib.request
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from supply_demand import build_supply_demand
+from credit_view import build_credit_view
 
 API_BASE = "https://api.jquants.com/v2"
 USER_AGENT = "GrowthStockAnalyzer-Focus/1.0 (+https://github.com/shunshun0904/growthstock)"
@@ -974,6 +975,15 @@ def count_from_for(code: str, gm_start: Optional[Dict[str, Optional[str]]]) -> O
     return gm_start[code] or NEVER
 
 
+def credit_view_or_error(code: str, quotes: Sequence[dict], margins: Sequence[dict]) -> Dict[str, Any]:
+    """信用取引タブのデータ。表示専用なので、作れなくても日次の更新（予測・ほかの欄）は止めない（理由を残す）。"""
+    try:
+        return build_credit_view(quotes, margins)
+    except Exception as exc:  # noqa: BLE001 - 表示専用の欄の失敗で全体を落とさない
+        print(f"[warn] {code} : 信用取引タブのデータを作れなかった（{type(exc).__name__}: {str(exc)[:120]}）")
+        return {"schemaVersion": 1, "status": "error", "rows": []}
+
+
 def build_stock(client: JQuantsClient, raw_code: str, note: str = "",
                 trading_days: Optional[Sequence[dt.date]] = None,
                 gm_start: Optional[Dict[str, Optional[str]]] = None) -> Dict[str, Any]:
@@ -1060,6 +1070,8 @@ def build_stock(client: JQuantsClient, raw_code: str, note: str = "",
         # 表示専用。学習・予測や既存の指標計算には使わない。
         "supplyDemand": build_supply_demand(quotes, margins, as_of=latest_date,
                                             trading_days=trading_days),
+        # 信用取引タブ（表示専用。2026-09-25 からの日々の信用残・評価損益率・信用倍率。scripts/credit_view.py）
+        "credit": credit_view_or_error(code, quotes, margins),
         "sources": sources,
         "origin": "jquants",
     }

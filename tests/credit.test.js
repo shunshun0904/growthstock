@@ -1,0 +1,96 @@
+// 信用取引タブの計算（src/lib/credit.js）のテスト。値と銘柄はすべて作り物。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  creditChoices, creditRows, latestRow, linearTicks, logTicks, monthTicks, niceStep, pct, ratioText, sharesUnit,
+  tickText, yenText, yenUnit,
+} from '../src/lib/credit.js';
+
+const COLUMNS = ['date', 'publishedOn', 'priceDate', 'close', 'longShares', 'longValue', 'shortShares', 'shortValue',
+  'longPnl', 'shortPnl', 'creditRatio'];
+const credit = (rows, status = 'ok') => ({ schemaVersion: 1, status, columns: COLUMNS, rows });
+
+test('rows become objects in date order with average prices; nothing is invented', () => {
+  const rows = creditRows(credit([
+    ['2026-09-29', '2026-09-30', null, 110, 1000, 100000, 0, 0, 0.1, null, null],
+    ['2026-09-25', '2026-09-26', null, 100, 1000, 100000, 500, 60000, 0, 1 - 100 / 120, 2],
+  ]));
+  assert.deepEqual(rows.map((r) => r.date), ['2026-09-25', '2026-09-29']);
+  assert.equal(rows[0].longAvg, 100);
+  assert.equal(rows[0].shortAvg, 120);
+  assert.equal(rows[1].shortAvg, null);          // 売り残 0 株は平均建値を出さない（0 で埋めない）
+  assert.equal(rows[1].shortPnl, null);
+  assert.equal(rows[1].creditRatio, null);
+});
+
+test('only status ok is drawn; broken rows are dropped', () => {
+  assert.deepEqual(creditRows(credit([['2026-09-25']], 'missing_balance')), []);
+  assert.deepEqual(creditRows(undefined), []);
+  assert.deepEqual(creditRows({ status: 'ok', rows: 'x' }), []);
+  assert.equal(creditRows(credit([[null], ['2026-09-25'], 'bad'])).length, 1);
+});
+
+test('latest row is the last day with any balance', () => {
+  const rows = creditRows(credit([
+    ['2026-09-25', null, null, 100, 1000, 100000, 0, 0, 0, null, null],
+    ['2026-09-26', null, null, 100, null, null, null, null, null, null, null],
+  ]));
+  assert.equal(latestRow(rows).date, '2026-09-25');
+  assert.equal(latestRow([]), null);
+});
+
+test('choices prefer the copy that has credit data and keep candidates without data selectable', () => {
+  const withData = { id: 'jq-99990', jqCode: '99990', code: '9999', credit: { status: 'ok' } };
+  const without = { id: 'manual-9999', code: '9999' };
+  const choices = creditChoices([without, withData], [{ code: '9998', name: '作り物' }]);
+  assert.equal(choices.length, 2);
+  assert.equal(choices.find((c) => c.code === '9999').id, 'jq-99990');
+  assert.equal(choices.find((c) => c.code === '9998').id, 'pred:99980');
+});
+
+test('nice linear ticks cover the values and the included zero', () => {
+  assert.equal(niceStep(10, 4), 2);
+  assert.equal(niceStep(0, 4), 1);
+  const t = linearTicks([-0.123, 0.31], { include: [0] });
+  assert.ok(t.min <= -0.123 && t.max >= 0.31);
+  assert.ok(t.ticks.includes(0));
+  const s = linearTicks([1200, 5600], { include: [0] });
+  assert.equal(s.min, 0);
+  assert.ok(s.max >= 5600);
+  assert.deepEqual(linearTicks([], {}), { min: 0, max: 1, ticks: [0, 1] });
+  const flat = linearTicks([5, 5]);
+  assert.ok(flat.min < 5 && flat.max > 5);
+});
+
+test('log ticks stay positive, include 1 and thin out over many decades', () => {
+  const a = logTicks([0.8, 3.5], { include: [1] });
+  assert.ok(a.min > 0 && a.min <= 0.8 && a.max >= 3.5);
+  assert.ok(a.ticks.includes(1));
+  const b = logTicks([0.05, 20000, 0, -1], { include: [1] });
+  assert.ok(b.ticks.length <= 7);
+  assert.ok(b.ticks.every((t) => t > 0));
+});
+
+test('month ticks mark the first trading day of each new month', () => {
+  assert.deepEqual(monthTicks(['2026-09-29', '2026-09-30', '2026-10-01', '2026-10-02', '2026-11-04', '2027-01-05']),
+    [{ index: 2, label: '10月' }, { index: 4, label: '11月' }, { index: 5, label: '2027年1月' }]);
+});
+
+test('units and text never turn missing values into zero', () => {
+  assert.deepEqual(sharesUnit(5e4), { div: 1e4, label: '万株' });
+  assert.deepEqual(sharesUnit(900), { div: 1, label: '株' });
+  assert.deepEqual(yenUnit(3e8), { div: 1e8, label: '億円' });
+  assert.deepEqual(yenUnit(3e7), { div: 1e6, label: '百万円' });
+  assert.equal(pct(0.0523), '+5.2%');
+  assert.equal(pct(-0.1), '-10.0%');
+  assert.equal(pct(null), '—');
+  assert.equal(ratioText(2.345), '2.35倍');
+  assert.equal(ratioText(12345.6), '12,346倍');
+  assert.equal(ratioText(undefined), '—');
+  assert.equal(yenText(123456789), '1.23億円');
+  assert.equal(yenText(2500000), '2.5百万円');
+  assert.equal(yenText(NaN), '—');
+  assert.equal(tickText(0.1, 'pct'), '+10%');
+  assert.equal(tickText(-0.05, 'pct'), '-5%');
+  assert.equal(tickText(20000, 'shares', { div: 1e4 }), '2');
+});

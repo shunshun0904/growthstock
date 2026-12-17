@@ -53,7 +53,8 @@ async function checkSupplyDemandView() {
   // 運用者の指示 2026-11-15。非表示中もPages配下・PC/スマホでタブと画面が出ないことを確かめる。
   if (await page.getByRole('tab', { name: '価格帯別需給', exact: true }).count() === 0) {
     assert.deepEqual(await page.getByRole('tab').allTextContents(), [
-      'ブレイク予測', '候補銘柄のニュース', '理論株価', 'タイムマシーン',
+      'ブレイク予測', '信用取引', '候補銘柄のニュース', '理論株価', 'タイムマシーン',
+      // 信用取引は 2026-12-17 にブレイク予測の右に足した
       // サマリー（2026-11-21 に足した）と価格帯別出来高は、2026-11-21 から隠している
     ]);
     assert.equal(await page.locator('.supply-demand-view').count(), 0);
@@ -72,8 +73,10 @@ async function checkSupplyDemandView() {
   await page.waitForSelector('.sd-positions');
   // スコアと収益の分布・再学習で加わったサンプルは 2026-11-15 から、価格帯別出来高は 2026-11-21 から隠している（src/App.jsx の hidden）。
   // サマリーも 2026-11-21 から隠している
-  assert.equal(await page.getByRole('tab').count(), 5);
-  assert.equal(await page.getByRole('tab').nth(1).textContent(), '候補銘柄のニュース');
+  // 信用取引（2026-12-17。ブレイク予測の右）を足したので、価格帯別需給を戻したときは6つで、2番目は信用取引
+  assert.equal(await page.getByRole('tab').count(), 6);
+  assert.equal(await page.getByRole('tab').nth(1).textContent(), '信用取引');
+  assert.equal(await page.getByRole('tab').nth(2).textContent(), '候補銘柄のニュース');
   assert.equal(await page.getByRole('tab').last().textContent(), 'タイムマシーン');
   if (!real) {
     await page.getByLabel('需給の分析対象銘柄').selectOption('jq-11110');

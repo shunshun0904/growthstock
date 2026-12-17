@@ -370,6 +370,61 @@ check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWid
 await page.setViewportSize({ width: 1440, height: 1000 });
 await page.getByRole('tab', { name: 'タイムマシーン' }).click();
 
+console.log('\n== 信用取引 ==');
+// 運用者の依頼 2026-12-17「日次の信用取引に関するデータはもはや、ダッシュボードに表示させたほうがよいデータだと思ってます」→
+// 選択「新しいタブを足す」「ブレイク予測の右」「9/25 からだけ」。合成データ（tests/fixtures/synthetic-stocks.json の credit。
+// scripts/credit_view.py で作った作り物）: A は最新の日（2026-11-20）に買い方 +10.0%・売り方 +4.3%・信用倍率 4.00倍・
+// 買い残 200,000株・2.00億円。B は最後の5日が売り残 0株（売り方の損益率と信用倍率は出さない）。C はデータなし
+await page.getByRole('tab', { name: '信用取引', exact: true }).click();
+await page.waitForSelector('.credit-view', { timeout: 10000 });
+const crSelect = page.getByLabel('信用取引の銘柄', { exact: true });
+const crOptions = await crSelect.locator('option').allTextContents();
+check(crOptions.length === 8 && crOptions.filter((t) => t.includes('（信用残のデータなし）')).length === 6,
+      `信用取引: 銘柄は画面の3つと予測の候補5つ（データの無い6つにはそう書く） (実際: ${crOptions.length}件)`);
+await crSelect.selectOption({ label: '0001 テスト銘柄A' });
+await page.waitForSelector('.cr-tiles');
+const crTiles = await page.locator('.cr-tiles').innerText();
+check(crTiles.includes('+10.0%') && crTiles.includes('+4.3%') && crTiles.includes('4.00倍'),
+      `信用取引: 最新の買い方・売り方の評価損益率と信用倍率 (実際: ${crTiles.replace(/\s+/g, ' ').slice(0, 160)})`);
+check(crTiles.includes('200,000株') && crTiles.includes('2.00億円') && crTiles.includes('平均建値 1,000円'),
+      '信用取引: 買い残の株数・金額・平均建値');
+check((await page.locator('.cr-chart svg').count()) === 4, '信用取引: 図は4枚（評価損益率・株数・金額・信用倍率）');
+check((await page.locator('.cr-chart polyline').count()) === 7, '信用取引: 線は7本（2・2・2・1）');
+check((await page.locator('.cr-chart figcaption').allTextContents()).join('|').includes('倍・対数目盛り'),
+      '信用取引: 信用倍率の図は対数目盛りと書く');
+const crReadout0 = await page.locator('.cr-readout').innerText();
+check(crReadout0.includes('2026-11-20') && crReadout0.includes('最新'), '信用取引: 何もしないときは最新の日の値を出す');
+await page.locator('.cr-charts').focus();
+await page.keyboard.press('ArrowLeft');
+const crReadout1 = await page.locator('.cr-readout').innerText();
+check(crReadout1.includes('2026-11-19') && !crReadout1.includes('最新'), '信用取引: 左の矢印キーで前の日に動く');
+await page.keyboard.press('Home');
+check((await page.locator('.cr-readout').innerText()).includes('2026-09-25'), '信用取引: Home で最初の日（2026-09-25）');
+check((await page.locator('.cr-cross').count()) === 4, '信用取引: 選んだ日の縦線が4枚の図すべてに出る');
+const box = await page.locator('.cr-chart svg').first().boundingBox();
+await page.mouse.move(box.x + box.width - 100, box.y + box.height / 2);
+check(/2026-11-\d\d/.test(await page.locator('.cr-readout').innerText()), '信用取引: マウスを当てた位置の日の値を出す');
+await page.locator('.credit-view details summary').click();
+check((await page.locator('.cr-table tbody tr').count()) === 41, '信用取引: 表は基準日ごとに41行');
+check(((await page.locator('.cr-table tbody tr').first().textContent()) || '').includes('2026-11-20'), '信用取引: 表は新しい日が上');
+await crSelect.selectOption({ label: '0002 テスト銘柄B' });
+const crTilesB = await page.locator('.cr-tiles').innerText();
+check(crTilesB.includes('-14.3%') && crTilesB.includes('売り残 0株'), `信用取引: B は買い方 -14.3%、売り残 0株は信用倍率を出さない (実際: ${crTilesB.replace(/\s+/g, ' ').slice(0, 160)})`);
+await crSelect.selectOption({ label: '0003 テスト銘柄C（信用残のデータなし）' });
+check(((await page.locator('.credit-view').textContent()) || '').includes('信用残のデータはまだありません'),
+      '信用取引: データの無い銘柄は理由を出す（0 で埋めない）');
+await crSelect.selectOption({ label: '0001 テスト銘柄A' });
+await page.waitForSelector('.cr-tiles');
+await page.screenshot({ path: path.join(SHOTS, 'screenshot-credit.png'), fullPage: true });
+await page.setViewportSize({ width: 390, height: 844 });
+await page.waitForTimeout(200);
+check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '信用取引: スマホで横にはみ出さない');
+const crMobileW = await page.locator('.cr-chart svg').first().evaluate((el) => el.getBoundingClientRect().width);
+check(crMobileW <= 390 && crMobileW > 200, `信用取引: スマホでは図を画面の幅で描く (実際: ${Math.round(crMobileW)}px)`);
+await page.screenshot({ path: path.join(SHOTS, 'screenshot-credit-mobile.png'), fullPage: true });
+await page.setViewportSize({ width: 1440, height: 1000 });
+await page.getByRole('tab', { name: 'タイムマシーン' }).click();
+
 console.log('\n== 隠したタブ ==');
 // 運用者の指示（2026-10-13）「決算サンキーとWhat-Ifシミュレーターのタブは消してください。表示から消してくれるだけで
 // 良いです」、同日夜「8軸オクタゴン比較のタブも消してください」。画面のコードは残し、タブの一覧から外しただけ
@@ -393,9 +448,10 @@ const tabNames = (await page.getByRole('tab').allTextContents()).map((t) => t.tr
 // 作り方は残す。分足・ティックの取得と保存は続ける）
 // サマリー（2026-11-21 に一番左に足した）は、同じ日の運用者の依頼「サマリーのタグはなしで良いです。消してください。」→
 // 「タブを隠す」で隠している（src/App.jsx の hidden。画面のコードと計算は残す）
-check(tabNames.join(',') === 'ブレイク予測,候補銘柄のニュース,理論株価,タイムマシーン',
-      'タブは ブレイク予測 / 候補銘柄のニュース / 理論株価 / タイムマシーン'
-      + ` の4つ (実際: ${tabNames.join(',')})`);
+// 信用取引（2026-12-17 に足した）はブレイク予測の右（運用者の選択「ブレイク予測の右」）
+check(tabNames.join(',') === 'ブレイク予測,信用取引,候補銘柄のニュース,理論株価,タイムマシーン',
+      'タブは ブレイク予測 / 信用取引 / 候補銘柄のニュース / 理論株価 / タイムマシーン'
+      + ` の5つ (実際: ${tabNames.join(',')})`);
 check(!tabNames.includes('決算サンキー') && !tabNames.includes('What-If シミュレーター')
         && !tabNames.includes('8軸オクタゴン比較') && !tabNames.includes('候補の比較')
         && !tabNames.includes('リカレンス・ネットワーク') && !tabNames.includes('スコアと収益の分布')

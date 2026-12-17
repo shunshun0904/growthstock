@@ -79,6 +79,40 @@
 .sd-grid { stroke: var(--border); stroke-width: 1; }
 .sd-axis { stroke: var(--text-faint); stroke-width: 1; }
 
+/* 信用取引タブ（2026-12-17）。公表値だけ（推定なし）。色は系列の区別だけに使い、文字は文字の色 */
+.credit-view { display: grid; gap: var(--s4); min-width: 0; }
+.credit-view p { font-size: 13px; line-height: 1.8; }
+.cr-intro, .cr-method p { color: var(--text-dim); }
+.cr-badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border: 1px solid var(--accent-dim); border-radius: 4px; color: var(--blue); font-size: 11px; font-weight: 500; vertical-align: middle; }
+.cr-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr)); gap: 10px; }
+.cr-tile { display: grid; gap: 4px; align-content: start; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); min-width: 0; }
+.cr-tile-label { font-size: 12px; color: var(--text-dim); }
+.cr-tile-value { font-family: var(--mono); font-size: clamp(17px, 4.6vw, 22px); font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* 含み益・含み損（符号も書くので色だけには頼らない。価格帯別需給と同じ色） */
+.cr-tile-value.sd-profit { color: var(--green); }
+.cr-tile-value.sd-loss { color: var(--red); }
+.cr-tile-sub { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.cr-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--text-dim); margin: 4px 0 8px; }
+.cr-key { display: inline-flex; align-items: center; gap: 6px; }
+.cr-key::before { content: ''; display: inline-block; width: 14px; height: 3px; border-radius: 2px; background: var(--c); }
+.cr-readout { display: flex; flex-wrap: wrap; gap: 4px 16px; min-height: 3.6em; margin: 0 0 6px; padding: 8px 12px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--bg-raised); color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.cr-readout b { color: var(--text); }
+.cr-charts { display: grid; gap: 6px; min-width: 0; border-radius: var(--radius-sm); }
+.cr-charts:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.cr-chart { margin: 0; min-width: 0; }
+.cr-chart figcaption { font-size: 12.5px; color: var(--text); margin: 6px 0 0; }
+.cr-unit { color: var(--text-dim); margin-left: 2px; }
+.cr-chart svg { display: block; max-width: 100%; touch-action: pan-y; cursor: crosshair; }
+.cr-grid { stroke: var(--border); stroke-width: 1; }
+.cr-axis { stroke: var(--text-faint); stroke-width: 1; }
+.cr-xtick { stroke: var(--text-faint); stroke-width: 1; }
+.cr-ref { stroke: var(--text-faint); stroke-width: 1.2; stroke-dasharray: 5 4; }
+.cr-cross { stroke: var(--text-dim); stroke-width: 1; stroke-dasharray: 3 3; }
+.cr-tick { fill: var(--text-dim); font-size: 11px; font-family: var(--mono); }
+.cr-end { fill: var(--text); font-size: 11.5px; }
+.cr-table { font-variant-numeric: tabular-nums; }
+.cr-table th, .cr-table td { white-space: nowrap; }
+
 .volume-view {
   --volume-muted: #52627e;
   /* 時間帯（区別の色。dataviz の検証済みの順のダークの段。カード #141b2b で 3:1 以上・色覚の差 ΔE 8.4 以上） */

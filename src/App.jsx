@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import ValuationView from './views/ValuationView.jsx';
 import SupplyDemandView from './views/SupplyDemandView.jsx';
+import CreditView from './views/CreditView.jsx';
 import VolumeProfileView from './views/VolumeProfileView.jsx';
 import SummaryView from './views/SummaryView.jsx';
 import CompareView from './views/CompareView.jsx';
@@ -38,6 +39,10 @@ const TABS = [
   // 計算（src/lib/summary.js）・テストは残してあり、hidden を外せば戻る
   { id: 'summary', label: 'サマリー', hidden: true },
   { id: 'prediction', label: 'ブレイク予測' },
+  // 信用取引（候補ごとの 2026-09-25 からの日々の信用残・評価損益率・信用倍率）。運用者の依頼 2026-12-17「日次の信用取引に関する
+  // データはもはや、ダッシュボードに表示させたほうがよいデータだと思ってます。信用評価損益率の推移しかり」→ 選択「新しいタブを足す」
+  // 「ブレイク予測の右」「9/25 からだけ」。データは stocks[].credit（scripts/credit_view.py）
+  { id: 'credit', label: '信用取引' },
   // 候補銘柄のニュース（候補ごとのニュース・適時開示・アナリスト予想・個人投資家の声へのリンク）。運用者の依頼 2026-10-17
   // 「候補銘柄のニュース として新たにタブを追加してほしいです。左から2番目で」
   { id: 'news', label: '候補銘柄のニュース' },
@@ -293,7 +298,8 @@ export default function App() {
         {!loading && dataset && <DataNotices dataset={dataset} />}
 
         {!loading && rows.length === 0 && tab !== 'summary' && tab !== 'prediction' && tab !== 'news' && tab !== 'knn' && tab !== 'samples' && tab !== 'scoredist'
-          && tab !== 'network' && tab !== 'valuation' && tab !== 'supplydemand' && tab !== 'volumeprofile' && (
+          && tab !== 'network' && tab !== 'valuation' && tab !== 'supplydemand' && tab !== 'volumeprofile'
+          && tab !== 'credit' && (
           <div className="card empty">
             分析対象の銘柄がありません。
             <div style={{ marginTop: 'var(--s4)' }}>
@@ -376,6 +382,8 @@ export default function App() {
         {tab === 'scoredist' && isVisible('scoredist') && <ScoreDistView data={scoreDist} pred={pred} />}
         {tab === 'samples' && isVisible('samples') && <SamplesView data={newSamples} />}
         {tab === 'supplydemand' && !loading && <SupplyDemandView stocks={stocks} candidates={pred?.candidates}
+          selectedId={selectedId} onSelect={setSelectedId} />}
+        {tab === 'credit' && !loading && <CreditView stocks={stocks} candidates={pred?.candidates}
           selectedId={selectedId} onSelect={setSelectedId} />}
 
         {tab === 'filings' && isVisible('filings') && (
