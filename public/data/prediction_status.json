@@ -1,40 +1,40 @@
 {
  "schemaVersion": 1,
- "generatedAt": "2026-12-16T10:03:56.278058+00:00",
- "prediction_date": "2026-12-16",
+ "generatedAt": "2026-12-17T10:04:00.915753+00:00",
+ "prediction_date": "2026-12-17",
  "prediction_status": "success",
  "no_candidate_reason": null,
- "raw_bar_count": 4466,
- "new_high_count": 31,
- "cooldown_pass_count": 4,
+ "raw_bar_count": 4476,
+ "new_high_count": 35,
+ "cooldown_pass_count": 3,
  "liquidity_pass_count": 3,
  "market_filter_pass_count": 3,
  "common_stock_pass_count": 3,
  "final_candidate_count": 3,
- "latest_candidate_date": "2026-12-16",
+ "latest_candidate_date": "2026-12-17",
  "stages": [
   {
    "key": "raw_bars",
    "label": "当日の日足データ",
-   "count": 4466,
+   "count": 4476,
    "active": true
   },
   {
    "key": "new_high",
    "label": "約78週の高値更新",
-   "count": 31,
+   "count": 35,
    "active": true
   },
   {
    "key": "cooldown",
    "label": "20営業日クールダウン適用後",
-   "count": 4,
+   "count": 3,
    "active": true
   },
   {
    "key": "high_window",
    "label": "高値の窓が定まる銘柄（上場直後を除く）",
-   "count": 4,
+   "count": 3,
    "active": true
   },
   {
@@ -93,7 +93,7 @@
  },
  "detail": null,
  "run": {
-  "id": "49767315231",
-  "url": "https://github.com/shunshun0904/growthstock/actions/runs/49767315231"
+  "id": "50023875166",
+  "url": "https://github.com/shunshun0904/growthstock/actions/runs/50023875166"
  }
 }
