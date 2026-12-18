@@ -181,6 +181,12 @@ FLAGS += tuple(f"ed_{c}_{k}" for c in _ED_ITEMS for k in ("vshape3", "high4"))
 SIGNED_HEAVY += ("ed_fcf_yield", "ed_netcash_mcap", "ed_ev_ebitda", "ed_re_mcap", "ed_buyback_yield")
 POSITIVE_HEAVY += ("ed_xhold_mcap", "ed_div_yield")
 
+# 週次の信用残の8列の第2版（2026-12-19 の週次から本番。docs/MODEL_ADOPTION_RULES.md §133・§133-1、research/margin_weekly.py）。
+# 型は定義から決めた: 買い残・売り残の日数（÷20日平均出来高）と買い残÷時価総額は 0 以上で右の裾が長い（credit_ratio と同じ型）。
+# 増減率4列は対称な増減率（−2〜+2。名前の _sym で決まる）。売りの割合の前週との差は −1〜+1 の符号つき
+POSITIVE_HEAVY += ("mrgw_long_days", "mrgw_short_days", "mrgw_long_mcap")
+SIGNED += ("mrgw_sshare_chg_1w",)
+
 RANK = (
     "progress_pct",
 )

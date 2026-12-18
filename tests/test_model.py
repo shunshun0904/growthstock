@@ -1442,11 +1442,17 @@ class 本番のプリセット(unittest.TestCase):
         self.assertEqual(F.columns(F.FINANCIAL_PRESET),
                          F.columns(F.LEGACY_PRESET) + F.GROUPS["financial_inputs"])
         self.assertEqual(F.signature(F.columns(F.FINANCIAL_PRESET)), "7091517f6ec2")
-        self.assertEqual(F.DEFAULT_PRESET, F.FINANCIAL_PRESET + "_edinet")
-        self.assertEqual(len(F.columns(F.DEFAULT_PRESET)), 420)
-        self.assertEqual(F.columns(F.DEFAULT_PRESET),
+        self.assertEqual(F.EDINET_PRESET, F.FINANCIAL_PRESET + "_edinet")
+        self.assertEqual(len(F.columns(F.EDINET_PRESET)), 420)
+        self.assertEqual(F.columns(F.EDINET_PRESET),
                          F.columns(F.FINANCIAL_PRESET) + EF.columns("core") + EF.columns("mcap"))
-        self.assertEqual(F.signature(F.columns(F.DEFAULT_PRESET)), "bd7c1a6aa9fd")      # 実験150 の腕 C と同じ並び
+        self.assertEqual(F.signature(F.columns(F.EDINET_PRESET)), "bd7c1a6aa9fd")       # 実験150 の腕 C と同じ並び
+        # 2026-12-19 の週次から本番は428列（420列 + 週次の信用残の8列の第2版。実験158 の列有りと同じ並び。§133-1）
+        import margin_weekly as MW
+        self.assertEqual(F.DEFAULT_PRESET, F.EDINET_PRESET + "_mrgw")
+        self.assertEqual(len(F.columns(F.DEFAULT_PRESET)), 428)
+        self.assertEqual(F.columns(F.DEFAULT_PRESET), F.columns(F.EDINET_PRESET) + list(MW.COLUMNS_V2))
+        self.assertEqual(F.signature(F.columns(F.DEFAULT_PRESET)), "6d8318b06db0")
         self.assertEqual(F.columns(F.LEGACY_PRESET),
                          F.columns("all_plus_prog_listing_vol_book_shape_dd_recent") + TX.COLUMNS)
         self.assertEqual(F.signature(F.columns(F.LEGACY_PRESET)), "a0638dfd0880")

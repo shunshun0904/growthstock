@@ -15,7 +15,7 @@ import features as F  # noqa: E402
 
 class TestSetup(unittest.TestCase):
     def test_columns_are_the_420_of_the_weekly(self):
-        self.assertEqual(X.columns(), F.columns(F.DEFAULT_PRESET))
+        self.assertEqual(X.columns(), F.columns(F.EDINET_PRESET))       # 回した時点の420列（2026-12-19 から本番は428列。§133-1）
         self.assertEqual(len(X.columns()), 420)
 
     def test_params_keep_experiment_152(self):

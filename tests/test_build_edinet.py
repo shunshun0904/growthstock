@@ -79,7 +79,9 @@ class 列(unittest.TestCase):
     def test_production_tail_is_the_47_columns(self):
         self.assertEqual(len(COLS), 47)
         self.assertEqual(COLS, EF.columns("core") + EF.columns("mcap"))
-        self.assertEqual(F.columns(F.DEFAULT_PRESET)[-47:], COLS)
+        self.assertEqual(F.columns(F.EDINET_PRESET)[-47:], COLS)
+        # 2026-12-19 の週次から本番は、その後ろに週次の信用残の8列（第2版。§133-1）が続く428列
+        self.assertEqual(F.columns(F.DEFAULT_PRESET)[-55:-8], COLS)
         self.assertEqual(B.EDINET_LAG_DAYS, 125)
 
 

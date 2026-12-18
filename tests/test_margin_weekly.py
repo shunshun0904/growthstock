@@ -131,18 +131,41 @@ class Attach(unittest.TestCase):
 
 
 class BuildFlag(unittest.TestCase):
-    def test_production_adds_no_columns(self):
+    def test_production_adds_no_extra_columns(self):
+        """第2版（2026-12-19 の週次から本番）は features.py の列なので、実験の列（extra）には入れない。第1版だけ実験の列。"""
         import build_dataset as BD
-        with mock.patch.object(BD, "MARGIN_WEEKLY", False), mock.patch.object(BD, "MARGIN_PL", ""):
-            self.assertEqual(BD.extra_output_columns(), [])
-        with mock.patch.object(BD, "MARGIN_WEEKLY", True), mock.patch.object(BD, "MARGIN_PL", ""):
-            self.assertEqual(BD.extra_output_columns(), list(MW.COLUMNS))
+        for v in (False, 0, 2):
+            with mock.patch.object(BD, "MARGIN_WEEKLY", v), mock.patch.object(BD, "MARGIN_PL", ""):
+                self.assertEqual(BD.extra_output_columns(), [], v)
+        for v in (True, 1):
+            with mock.patch.object(BD, "MARGIN_WEEKLY", v), mock.patch.object(BD, "MARGIN_PL", ""):
+                self.assertEqual(BD.extra_output_columns(), list(MW.COLUMNS), v)
 
-    def test_default_is_off_without_the_sweep_variable(self):
+    def test_default_is_version_2_without_the_sweep_variable(self):
+        """運用者（2026-12-18）「今晩の更新から428特徴量で」。2026-12-19 の週次から本番は第2版の8列を作る。"""
         import build_dataset as BD
         if os.environ.get("SWEEP_MARGIN_WEEKLY"):
             self.skipTest("SWEEP_MARGIN_WEEKLY が入っている")
-        self.assertFalse(BD.MARGIN_WEEKLY)
+        self.assertEqual(BD.MARGIN_WEEKLY, 2)
+
+    def test_version_2_columns_are_the_production_columns(self):
+        import features as F
+        self.assertEqual(F.GROUPS["margin_weekly"], list(MW.COLUMNS_V2))
+        cols = F.columns(F.DEFAULT_PRESET)
+        self.assertEqual(len(cols), 428)
+        self.assertEqual(cols[-8:], list(MW.COLUMNS_V2))                  # 420列の後ろに8列（実験158 の列有りと同じ並び）
+        self.assertEqual(cols[:-8], F.columns(F.EDINET_PRESET))
+        self.assertEqual(len(F.columns(F.EDINET_PRESET)), 420)
+        self.assertFalse(set(MW.COLUMNS) - set(MW.COLUMNS_V2) & set(cols))  # 第1版だけの5列は本番に無い
+
+    def test_build_drops_the_8_columns_only_when_not_version_2(self):
+        """SWEEP_MARGIN_WEEKLY=0・1 は終わった実験の表を作り直すときだけ。そのときは本番の8列を特徴量の一覧から外す。"""
+        import inspect
+        import build_dataset as BD
+        src = inspect.getsource(BD.build)
+        self.assertIn("if MARGIN_WEEKLY != 2:", src)
+        self.assertIn('features.GROUPS["margin_weekly"]', src)
+        self.assertIn("if MARGIN_WEEKLY:", src)                           # 2 なら attach_margin_weekly を通る
 
     def test_version_flag_parsing(self):
         import build_dataset as BD
@@ -152,7 +175,7 @@ class BuildFlag(unittest.TestCase):
             with self.assertRaises(SystemExit):                            # 黙って別の列で学習しない
                 BD._margin_weekly(raw)
         with mock.patch.object(BD, "MARGIN_WEEKLY", 2), mock.patch.object(BD, "MARGIN_PL", ""):
-            self.assertEqual(BD.extra_output_columns(), list(MW.COLUMNS_V2))
+            self.assertEqual(BD.extra_output_columns(), [])                 # 第2版は本番の列（features.py）なので実験の列にしない
         with mock.patch.object(BD, "MARGIN_WEEKLY", 0), mock.patch.object(BD, "MARGIN_PL", ""):
             self.assertEqual(BD.extra_output_columns(), [])
 

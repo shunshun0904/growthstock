@@ -51,8 +51,10 @@ class TestColumnSets(unittest.TestCase):
         base = set(F.columns(E.BASE_PRESET))
         self.assertEqual(len(base), 373)            # 2026-10-18 の夕方から（それまでは239列・249列）
         self.assertFalse(base & set(E.column_set("all")))
-        prod = set(F.columns(F.DEFAULT_PRESET))
-        self.assertEqual(prod - base, set(E.column_set("core+mcap")))     # 本番に入ったのは core+mcap だけ
+        edinet = set(F.columns(F.EDINET_PRESET))
+        self.assertEqual(edinet - base, set(E.column_set("core+mcap")))   # 有報で本番に入ったのは core+mcap だけ
+        # 2026-12-19 の週次から本番はさらに週次の信用残の8列（§133-1）
+        self.assertEqual(set(F.columns(F.DEFAULT_PRESET)) - edinet, set(F.GROUPS["margin_weekly"]))
 
     def test_unknown_name(self):
         with self.assertRaises(KeyError):

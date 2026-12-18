@@ -409,10 +409,12 @@ def _margin_pl_method(raw: str) -> str:
 #: （プレミアム専用。保管の一括から research/breakdown_archive.py で作る）。どれも 2026-09-25 以降は日次の信用残
 #: （margindaily_*）の本物の金額を使う
 MARGIN_PL = _sweep_override("MARGIN_PL", "", _margin_pl_method)
-#: 週次の信用残から作る8列（research/margin_weekly.py）を作るか・その版。0 なら作らない（本番）。
-#: 運用者の依頼（2026-12-17）「週次の8項目を足すA/B実験を設計してください」。実験156 で確かめる（docs/MODEL_ADOPTION_RULES.md §131）。
-#: 2 は変化率の定義を直した第2版（運用者の依頼 2026-12-18。実験158・§133）
-MARGIN_WEEKLY = _sweep_override("MARGIN_WEEKLY", 0, _margin_weekly)
+#: 週次の信用残から作る8列（research/margin_weekly.py）の版。本番は 2（第2版。features.GROUPS["margin_weekly"]）。
+#: 運用者の依頼（2026-12-17）「週次の8項目を足すA/B実験を設計してください」→ 実験156（第1版。docs/MODEL_ADOPTION_RULES.md §131）、
+#: 変化率の定義を直した第2版（運用者の依頼 2026-12-18）→ 実験158（§133・§133-1）。運用者（2026-12-18）「すいません、今晩の更新から
+#: 428特徴量でお願いします。」で、2026-12-19（土）の週次から本番の列（features.DEFAULT_PRESET）に入れ、既定を 0 から 2 にした。
+#: SWEEP_MARGIN_WEEKLY=0（8列を作らない）・1（第1版）は終わった実験の表を作り直すためだけに残す（build の feature_cols の説明）
+MARGIN_WEEKLY = _sweep_override("MARGIN_WEEKLY", 2, _margin_weekly)
 #: ③ で見る規模区分の名前
 SCALECAT_SMALL1 = "TOPIX Small 1"
 SCALECAT_SMALL2 = "TOPIX Small 2"
@@ -3606,13 +3608,16 @@ def attach_margin_weekly(samples: pd.DataFrame, margin: pd.DataFrame, bars: pd.D
 
 def extra_output_columns() -> List[str]:
     """
-    features.py の一覧（features.all_columns()）に入れずに、表にだけ書き出す実験の列。本番（MARGIN_PL が空・MARGIN_WEEKLY が偽）は
-    空で、表は今までと1列も変わらない。特徴量の一覧（_meta.json の features）にも入れない（どの列で学ぶかは実験の側で選ぶ）。
+    features.py の一覧（features.all_columns()）に入れずに、表にだけ書き出す実験の列。本番（MARGIN_PL が空・MARGIN_WEEKLY が 2）は
+    実質空（第2版の8列は features.py の本番の列なので、build で feature_cols と重なる分を除く）。特徴量の一覧（_meta.json の
+    features）にも入れない（どの列で学ぶかは実験の側で選ぶ）。第1版（MARGIN_WEEKLY=1。実験156）の8列はここから書き出す。
 
     2026-12-17: 実験154 の2回目（run 49935919360）は、作った信用評価損益率の2列（値あり 94.2%）が表から落ちて止まった。
     build() の書き出しが features.all_columns() の列だけを選んでいて、features.py に載せていない列は作っても捨てられていた。
     """
-    return (list(MPL.COLUMNS) if MARGIN_PL else []) + (list(MW.columns(int(MARGIN_WEEKLY))) if MARGIN_WEEKLY else [])
+    # 第2版（2）は本番の列（features.GROUPS["margin_weekly"]）なのでここに入れない。第1版（1）だけ実験の列として書き出す
+    mw = list(MW.columns(int(MARGIN_WEEKLY))) if MARGIN_WEEKLY and int(MARGIN_WEEKLY) != 2 else []
+    return (list(MPL.COLUMNS) if MARGIN_PL else []) + mw
 
 
 #: 学習データの行の並び。build() はこの順に並べてから書く
@@ -4215,7 +4220,7 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     if MARGIN_PL:
         samples = attach_margin_pl(samples, margin, adj_panel(["Code", "Date", "C", "Vo", "Va", "AdjFactor", "close"]),
                                    mh if mh_paths else None, data_dir, MARGIN_PL)
-    # --- 週次の信用残の8列（実験156・158 で確かめる。本番は MARGIN_WEEKLY が 0 で作らない） --- #
+    # --- 週次の信用残の8列（2026-12-19 の週次から本番は第2版。実験156・158。0 は終わった実験の列無しの表だけ） --- #
     if MARGIN_WEEKLY:
         samples = attach_margin_weekly(samples, margin, adj_panel(["Code", "Date", "C", "Vo", "Va", "AdjFactor", "close"]),
                                        data_dir, version=int(MARGIN_WEEKLY))
@@ -4320,6 +4325,11 @@ def build(data_dir: str, out_path: str) -> pd.DataFrame:
     # 特徴量の一覧は features.py が持つ。データセットには全部作っておき、
     # どれを使うかは学習時にプリセットで選ぶ（特徴量の実験を回しやすくするため）。
     feature_cols = features.all_columns()
+    if MARGIN_WEEKLY != 2:
+        # 本番の週次の信用残の8列（第2版）を作らない・第1版で作る表は、終わった実験（156〜158）の作り直しだけ。
+        # その8列を特徴量の一覧から外す（第1版の8列は extra_output_columns が書き出す）。本番の学習は8列が無いと止まる
+        _mw = set(features.GROUPS["margin_weekly"])
+        feature_cols = [c for c in feature_cols if c not in _mw]
     missing = [c for c in feature_cols if c not in samples.columns]
     if missing:
         raise SystemExit(f"features.py が要求する列がありません: {missing}")

@@ -56,7 +56,8 @@ class 決めた条件(unittest.TestCase):
         self.assertEqual(E.A_START_EXPECTED, T("2018-04-03"))
 
     def test_列は420列を名前で固定(self):
-        self.assertEqual(E.BASE_PRESET, F.DEFAULT_PRESET)                  # 回す時点の既定（変わったら見直す）
+        # 回した時点の既定（420列）。2026-12-19 の週次から本番の既定は週次の信用残8列を足した428列（§133-1）
+        self.assertEqual(E.BASE_PRESET, F.EDINET_PRESET)
         self.assertEqual(len(F.columns(E.BASE_PRESET)), 420)
 
     def test_保存の鍵は腕で変わる(self):

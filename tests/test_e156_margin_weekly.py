@@ -17,7 +17,7 @@ import margin_weekly as MW  # noqa: E402
 
 class TestSetup(unittest.TestCase):
     def test_columns_off_is_the_420_and_on_adds_the_8(self):
-        self.assertEqual(X.columns("off"), F.columns(F.DEFAULT_PRESET))
+        self.assertEqual(X.columns("off"), F.columns(F.EDINET_PRESET))   # 回した時点の420列（2026-12-19 から本番は428列）
         self.assertEqual(len(X.columns("off")), 420)
         self.assertEqual(X.columns("on"), X.columns("off") + list(MW.COLUMNS))
         self.assertEqual(len(X.columns("on")), 428)
@@ -44,7 +44,7 @@ class TestBuildEnv(unittest.TestCase):
         base = {"SWEEP_MARGIN_PL": "turnover", "SWEEP_MARGIN_WEEKLY": "1", "PATH": "/x"}
         on, off = X.build_env(True, base), X.build_env(False, base)
         self.assertEqual(on["SWEEP_MARGIN_WEEKLY"], "1")
-        self.assertEqual(off["SWEEP_MARGIN_WEEKLY"], "")
+        self.assertEqual(off["SWEEP_MARGIN_WEEKLY"], "0")              # 本番の既定が 2 になったので 0 を明示（2026-12-19〜）
         for e in (on, off):
             self.assertEqual(e["SWEEP_SPLIT_UNITS"], "1")
             self.assertEqual(e["SWEEP_MARGIN_PL"], "")
@@ -53,17 +53,11 @@ class TestBuildEnv(unittest.TestCase):
         self.assertEqual(base["SWEEP_MARGIN_PL"], "turnover")   # 元の環境は変えない
 
     def test_build_dataset_reads_the_flags_as_intended(self):
-        self.assertTrue(B._flag(X.build_env(True, {})["SWEEP_MARGIN_WEEKLY"]))
+        # 2026-12-19 の週次から本番の既定は第2版（MARGIN_WEEKLY = 2）なので、列無しは 0 を明示する。値の読みだけを確かめる
+        # （_sweep_override は効いた差し替えを SWEEP_OVERRIDES に残すので、ここでは呼ばない）
+        self.assertEqual(B._margin_weekly(X.build_env(True, {})["SWEEP_MARGIN_WEEKLY"]), 1)
+        self.assertEqual(B._margin_weekly(X.build_env(False, {})["SWEEP_MARGIN_WEEKLY"]), 0)
         self.assertTrue(B._flag(X.build_env(False, {})["SWEEP_SPLIT_UNITS"]))
-        old = os.environ.get("SWEEP_MARGIN_WEEKLY")
-        try:
-            os.environ["SWEEP_MARGIN_WEEKLY"] = X.build_env(False, {})["SWEEP_MARGIN_WEEKLY"]
-            self.assertFalse(B._sweep_override("MARGIN_WEEKLY", False, B._flag))
-        finally:
-            if old is None:
-                os.environ.pop("SWEEP_MARGIN_WEEKLY", None)
-            else:
-                os.environ["SWEEP_MARGIN_WEEKLY"] = old
 
 
 def _frame(n=6):

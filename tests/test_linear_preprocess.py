@@ -32,7 +32,7 @@ import tuning_multi as TM  # noqa: E402
 class TestClassification(unittest.TestCase):
     def test_every_production_column_is_classified(self):
         cols = F.columns(F.DEFAULT_PRESET)
-        self.assertEqual(len(cols), 420)                 # 2026-12-19 の週次から（それまでは373列）
+        self.assertEqual(len(cols), 428)                 # 2026-12-19 の週次から（それまでは373列）
         self.assertEqual(LP.unclassified(cols), [])
 
     def test_technical_columns_are_classified(self):

@@ -115,7 +115,8 @@ class TestPresets(unittest.TestCase):
         self.assertEqual(F.signature(base), "5ffd7c53c80f")
         self.assertEqual(F.signature(tx), "a0638dfd0880")                        # 実験105 の腕 C と同じ並び
         self.assertEqual(F.FINANCIAL_PRESET, F.LEGACY_PRESET + "_financial")
-        self.assertEqual(F.DEFAULT_PRESET, F.FINANCIAL_PRESET + "_edinet")              # 2026-12-19 の週次から（§124）
+        self.assertEqual(F.EDINET_PRESET, F.FINANCIAL_PRESET + "_edinet")               # 有報47列（§124）
+        self.assertEqual(F.DEFAULT_PRESET, F.EDINET_PRESET + "_mrgw")                   # 2026-12-19 の週次から（§124・§133-1）
         self.assertFalse(set(TX.COLUMNS) - set(F.all_columns()))
 
 

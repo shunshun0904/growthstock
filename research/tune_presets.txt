@@ -1,4 +1,4 @@
-all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial_edinet
+all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial_edinet_mrgw
 all_no_sector_index
 all_no_market
 # 探索するプリセット。1行1つ。
@@ -10,6 +10,8 @@ all_no_market
 # oofで最良にすることがチューニングの目的ではないです」。
 # 2026-12-19 の週次から 373列 -> 420列（..._financial_edinet。EDINET の core+mcap 47列を足した。運用者の選択 2026-12-13
 # 「12/19 の週次から入れる（推奨）」。docs/MODEL_ADOPTION_RULES.md §124）。
+# 同じ 2026-12-19 の週次から、さらに 420列 -> 428列（..._financial_edinet_mrgw。週次の信用残の8列の第2版を足した。運用者
+# （2026-12-18）「すいません、今晩の更新から428特徴量でお願いします。」。docs/MODEL_ADOPTION_RULES.md §133-1）。420列では探索しない。
 # 153列 -> 205列 に切り替えたとき、ここだけ all（153列）のまま残っていた。
 # 2026-10-18 に 239列（all_plus_prog_listing_vol_book）-> 249列（all_plus_prog_listing_vol_book_shape_dd_recent）に切り替えた
 # （運用者の決定 2026-10-17。抜けた土台の形の2列・下げの深さの3列・直近の増減の5列。docs/MODEL_ADOPTION_RULES.md §62〜§64）。

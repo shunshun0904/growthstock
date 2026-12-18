@@ -856,7 +856,8 @@ forget_from =            ← 空なら全期間
 
 - 対象は +10% の木3本（基準の lgbm は `run_tuning.py`、xgb・cat は `research/exp/e15_tune_all.py`）・+15% の木3本（`e15_tune_all.py`）・
   ランキング学習2本（`tune_ltr.py`・`tune_ltr5.py`）。研究用の2プリセット（`all_no_sector_index`・`all_no_market`）も同じ決め方
-- 12/19 は8本とも列が変わる（373列 → 420列、ltr5 は 377 → 424列）ので、決め方どおり自動で100試行（初回）。12/26 から30試行
+- 12/19 は8本とも列が変わる（373列 → 428列、ltr5 は 377 → 432列。有報47列に加え、2026-12-18 の運用者の依頼で週次の信用残の
+  8列も同じ週から。docs/MODEL_ADOPTION_RULES.md §133-2）ので、決め方どおり自動で100試行（初回）。12/26 から30試行
 - 記録（`lgbm_params.json`・`multi_params.json`・`ltr_params.json`・`ltr5_params.json` の `_cv`）に `n_trials`・`trial_mode`（full / warm）・
   `trial_reason`・`warm_start`・`warm_value`（前回の最良のその週の値）・`best_is_warm`（最良が前回の最良のままだったか）を残す
 - 100試行の週は探索が約2倍（12/12 の実測と420列から見込むと、土曜 00:00 の回 約3時間・04:00 の回 約4時間半・08:00 の回

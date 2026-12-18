@@ -107,11 +107,14 @@ def params(arm: str) -> dict:
 
 
 def build_env(on: bool, base: dict = None) -> dict:
-    """表を作る build_dataset.py の環境変数。分割の単位の直しは両方とも入れ、信用評価損益率は両方とも入れない。"""
+    """
+    表を作る build_dataset.py の環境変数。分割の単位の直しは両方とも入れ、信用評価損益率は両方とも入れない。
+    2026-12-19 の週次から本番の既定は第2版の8列（build_dataset.MARGIN_WEEKLY = 2）なので、列無しは 0 を明示する（空だと既定の 2）。
+    """
     env = dict(os.environ if base is None else base)
     env["SWEEP_SPLIT_UNITS"] = "1"
     env["SWEEP_MARGIN_PL"] = ""
-    env["SWEEP_MARGIN_WEEKLY"] = "1" if on else ""
+    env["SWEEP_MARGIN_WEEKLY"] = "1" if on else "0"
     return env
 
 

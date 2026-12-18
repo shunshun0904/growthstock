@@ -541,8 +541,18 @@ PRESETS[FINANCIAL_PRESET] = PRESETS[LEGACY_PRESET] + ["financial_inputs"]
 #: lgbm・cat が満たす。運用者の選択（2026-12-13）「12/19 の週次から入れる（推奨）」で、2026-12-19（土）の週次から8本とも420列。
 from edinet_features import columns as _edinet_columns
 GROUPS["edinet_core_mcap"] = list(_edinet_columns("core")) + list(_edinet_columns("mcap"))
-DEFAULT_PRESET = FINANCIAL_PRESET + "_edinet"
-PRESETS[DEFAULT_PRESET] = PRESETS[FINANCIAL_PRESET] + ["edinet_core_mcap"]
+#: 420列（373列 + 有報の47列）。実験の土台に名前で残す（実験152〜158 の「列無し」はこの420列）
+EDINET_PRESET = FINANCIAL_PRESET + "_edinet"
+PRESETS[EDINET_PRESET] = PRESETS[FINANCIAL_PRESET] + ["edinet_core_mcap"]
+#: 週次の信用残から作る8列の第2版（research/margin_weekly.py の COLUMNS_V2。build_dataset.MARGIN_WEEKLY = 2）。
+#: 買い残・売り残の日数（÷20日平均出来高）・買い残÷時価総額、買い残・売り残の対称な増減率（前週比・4週前比。−2〜+2）、
+#: 売りの割合の前週との差（−1〜+1）。実験158（docs/MODEL_ADOPTION_RULES.md §133・§133-1）で §7 を満たしたのは +10% の
+#: lgbm・cat の2本（3本のうち2本以上で「満たす」。差は小さい）。運用者（2026-12-18）「すいません、今晩の更新から428特徴量で
+#: お願いします。」で、2026-12-19（土）の週次から8本とも428列（その前の選択「12/26の週次から」を変えた）。
+from margin_weekly import COLUMNS_V2 as _MARGIN_WEEKLY_V2
+GROUPS["margin_weekly"] = list(_MARGIN_WEEKLY_V2)
+DEFAULT_PRESET = EDINET_PRESET + "_mrgw"
+PRESETS[DEFAULT_PRESET] = PRESETS[EDINET_PRESET] + ["margin_weekly"]
 
 #: 値の定義を変えた列と、その日（予測日）。学習と予測の一致チェック（check_train_serve）は、
 #: この日より前に控えた行をその列では比べない。前の定義で控えた値と新しい定義で作り直した

@@ -24,7 +24,8 @@ import tuning_multi as TM  # noqa: E402
 
 class TestSetup(unittest.TestCase):
     def test_columns_are_the_420_and_the_8_of_version_2(self):
-        self.assertEqual(X.columns("off"), F.columns(F.DEFAULT_PRESET))
+        self.assertEqual(X.columns("off"), F.columns(F.EDINET_PRESET))   # 回した時点の420列
+        self.assertEqual(X.columns("on"), F.columns(F.DEFAULT_PRESET))   # 列有りは 2026-12-19 の週次からの本番の428列と同じ並び
         self.assertEqual(len(X.columns("off")), 420)
         self.assertEqual(X.columns("on"), X.columns("off") + list(MW.COLUMNS_V2))
         self.assertEqual(X.columns("perm"), X.columns("on"))
@@ -45,10 +46,11 @@ class TestSetup(unittest.TestCase):
     def test_build_env_differs_only_in_the_weekly_flag_and_reads_as_version_2(self):
         base = {"SWEEP_MARGIN_PL": "turnover", "SWEEP_MARGIN_WEEKLY": "1", "PATH": "/x"}
         on, off = X.build_env(True, base), X.build_env(False, base)
-        self.assertEqual((on["SWEEP_MARGIN_WEEKLY"], off["SWEEP_MARGIN_WEEKLY"]), ("2", ""))
+        self.assertEqual((on["SWEEP_MARGIN_WEEKLY"], off["SWEEP_MARGIN_WEEKLY"]), ("2", "0"))   # 本番の既定が 2 なので 0 を明示
         self.assertEqual({k for k in on if on[k] != off[k]}, {"SWEEP_MARGIN_WEEKLY"})
         self.assertEqual((on["SWEEP_SPLIT_UNITS"], on["SWEEP_MARGIN_PL"]), ("1", ""))
         self.assertEqual(B._margin_weekly(on["SWEEP_MARGIN_WEEKLY"]), 2)
+        self.assertEqual(B._margin_weekly(off["SWEEP_MARGIN_WEEKLY"]), 0)
         self.assertEqual(base["SWEEP_MARGIN_WEEKLY"], "1")                 # 元の環境は変えない
 
 
