@@ -68,11 +68,11 @@ A_START_EXPECTED = E146.A_START_EXPECTED
 ARMS = ("A", "B", "C")
 #: True = 表の最初の行（2009年〜）から学ぶ。False = A の始まり（2018-04-03）から
 FROM_START = {"A": False, "B": True, "C": True}
-TREES = {"A": tuning.SEARCH_N_ESTIMATORS, "B": tuning.SEARCH_N_ESTIMATORS, "C": 500}
+#: A・B は回したときの本番の 200本（tuning.SEARCH_N_ESTIMATORS は 2026-12-19 から 500。回し直しても同じ実験になるように書く）
+TREES = {"A": 200, "B": 200, "C": 500}
 TRIALS = {"A": 50, "B": 50, "C": 100}
 #: 学習率の探索範囲。A・B は今の決まり（本数に合わせる。200本で 0.01〜0.2）、C は実験151 の B と同じ「0.002〜0.12」
-LR = {"A": tuning.lr_range(tuning.SEARCH_N_ESTIMATORS), "B": tuning.lr_range(tuning.SEARCH_N_ESTIMATORS),
-      "C": (0.002, 0.12)}
+LR = {"A": tuning.lr_range(200), "B": tuning.lr_range(200), "C": (0.002, 0.12)}
 LABELS = {"A": "A 今の作り（2018-04〜・200本・50試行）", "B": "B 2009年〜・200本・50試行",
           "C": "C 2009年〜・500本・100試行"}
 #: 判定する差（回す前に決めた）と、参考に並べる差

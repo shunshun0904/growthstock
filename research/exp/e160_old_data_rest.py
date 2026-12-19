@@ -33,6 +33,8 @@ build_dataset で作る（428列。株式分割の単位の直しは 12/19 か�
 回し方（docs/MODEL_ADOPTION_RULES.md §135）
   1回目: exp=e160_<モデル>.py archive=convert（スワップも付く）。表を作って置き、時間の許す分だけ探索・窓を計算する
   2回目以降: exp=e160_<モデル>.py（archive は no。置いた表と記録の続きから。そろえば判定を出す）
+  確かめ（args="--verify-base"。2026-12-19 の運用者の選択「今の本番 対 新しい本番（推奨）」。verify_base）: 置き場の C の採点と、
+    この回の Build dataset が data-raw だけで作った学習データで学習・採点する A0（今の本番の作り）を、同じ窓・同じ行で比べる
 ログには件数・割合・日付・精度だけを出す（銘柄・値は出さない）。
 """
 from __future__ import annotations
@@ -79,7 +81,8 @@ MODELS = CLASSIFIERS + RANKERS + BASE
 ARMS = ("A", "C")
 #: True = 表の最初の行（2009年〜）から学ぶ。False = A の始まり（2018-04-03）から
 FROM_START = {"A": False, "C": True}
-TREES = {"A": tuning.SEARCH_N_ESTIMATORS, "C": 500}
+#: A は 2026-12-19 の週次までの本番の 200本（tuning.SEARCH_N_ESTIMATORS は 12/19 から 500。回し直しても同じ実験になるように書く）
+TREES = {"A": 200, "C": 500}
 TRIALS = {"A": TB.FULL_TRIALS, "C": 100}
 #: 学習率の探索範囲。A は本番のまま（None = 差し替えない。200本で 0.01〜0.2）、C は実験152 の C と同じ「0.002〜0.12」
 LR = {"A": None, "C": (0.002, 0.12)}
@@ -611,6 +614,218 @@ def window_table(oofs: dict, shifts) -> pd.DataFrame:
     return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=["fold", "shift", *ARMS])
 
 
+# --------------------------------------------------------------------------- #
+# 確かめ: 今の本番 対 新しい本番（--verify-base）
+# --------------------------------------------------------------------------- #
+#: 運用者の選択（2026-12-19）: 学習の値は「予測も2009年〜で作る」、入れる前に「確かめてから入れる（推奨）」、確かめ方は
+#: 「今の本番 対 新しい本番（推奨）」。予測も 2009年〜の値で作るなら、新しい本番は学習も採点も 2009年〜の値（実験160 の C そのもの）。
+#: 今の本番は data-raw（2016-10〜）だけで作った値で 2018-04-03 からの行を学習・採点する。切り替えの前後をそのまま比べる
+VERIFY_ARMS = ("A0", "C", "A")
+VERIFY_LABELS = {"A0": "A0 今の本番の作り（data-raw だけの値・2018-04-03〜・木200本・実験160 の A の探索の値）",
+                 "C": "C 新しい本番の作り（2009年〜の値で学習・採点・木500本・実験160 の C の探索の値）",
+                 "A": "A 実験160 の A（2009年〜の値で 2018-04-03〜 を学習・採点・木200本。参考）"}
+
+
+def base_frame(model: str) -> pd.DataFrame:
+    """この回の Build dataset が data-raw だけで作った学習データの model の行（label をそのモデルの定義に引き直したラベルのある行）。"""
+    if not os.path.exists(BASE_DATASET):
+        raise SystemExit(f"data-raw だけの学習データが無い: {BASE_DATASET}（Run Experiment の Build dataset の後で回す）")
+    ds = E146.load_dataset(BASE_DATASET)
+    E146.check_label(ds, "この回の data-raw だけの学習データ")
+    ds["label"] = LS.labels(ds, model)
+    return ds[ds["label"].notna()].reset_index(drop=True)
+
+
+def oof_unit_base(frame_b: pd.DataFrame, frame_e: pd.DataFrame, cols: list, params: dict, shift: int, seed: int,
+                  p: pd.DataFrame, a_start, compute: bool = True):
+    """
+    A0 の1つの組（ずらし・種）。窓は実験160 と同じ（2009年〜の表の日付で作る E146.folds_for。使う窓も plan の use）。
+    学習は data-raw だけの値の行のうち窓の訓練の終わりまで（2018-04-03〜）、採点は data-raw だけの値の行の窓の中。木は A の200本。
+    置いてあれば読む。
+    """
+    f = cpath(f"oofbase_A0_{E146.sha([params, E146.frame_key(frame_b)])}_sh{shift}_s{seed}.parquet")
+    if os.path.exists(f):
+        return pd.read_parquet(f)
+    if not compute:
+        return None
+    t0 = time.time()
+    use = set(p.loc[(p["shift"] == shift) & p["use"], "fold"].astype(int))
+    keep = ["Code", "Date", "label"]
+    parts = []
+    with trees("A"):
+        for fo in E146.folds_for(frame_e["Date"], pd.Timestamp(a_start), shift):
+            if int(fo.index) not in use:
+                continue
+            te = E146.test_rows(frame_b["Date"], fo)
+            tr = E146.train_rows(frame_b["Date"], fo.train_end, "A", pd.Timestamp(a_start))
+            part = frame_b.loc[te, keep].copy()
+            part["score"] = E146.fit_score(MODEL, frame_b, cols, params, seed, tr, te)
+            part["fold"] = int(fo.index)
+            parts.append(part)
+    o = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=keep + ["score", "fold"])
+    o.to_parquet(f, index=False)
+    log(f"    {MODEL} A0 ずらし{shift}か月 種{seed}: {o['fold'].nunique()}窓・{len(o):,}件 / {time.time() - t0:.0f}秒")
+    return o
+
+
+def verify_windows(avg: dict, shift: int) -> tuple:
+    """
+    ずらし1つぶん。腕ごとに種を平均した採点（avg）を、同じ（銘柄・日・窓）の行にそろえて窓ごとの PR-AUC を並べる。
+    返すもの: (窓の表, 件数)。同じ行でラベルが食い違えば止める。
+    """
+    key = ["Code", "Date", "fold"]
+    m = avg["A0"][key + ["label", "score"]].merge(avg["C"][key + ["label", "score"]], on=key, how="inner",
+                                                  suffixes=("_A0", "_C"))
+    if "A" in avg:
+        m = m.merge(avg["A"][key + ["score"]].rename(columns={"score": "score_A"}), on=key, how="left")
+    bad = int((m["label_A0"].astype(int) != m["label_C"].astype(int)).sum())
+    counts = {"A0": int(len(avg["A0"])), "C": int(len(avg["C"])), "common": int(len(m)), "label_mismatch": bad}
+    if bad:
+        raise SystemExit(f"同じ（銘柄・日）の行でラベルが食い違う: {bad}行（ずらし {shift}）")
+    w = None
+    for arm in VERIFY_ARMS:
+        if f"score_{arm}" not in m.columns:
+            continue
+        g = m[["fold", "label_A0", f"score_{arm}"]].rename(columns={"label_A0": "label", f"score_{arm}": "score"})
+        wm = E146.window_metric(MODEL, g).rename(columns={"metric": arm, "n": f"n_{arm}"})
+        w = wm if w is None else w.merge(wm, on="fold", how="outer")
+    w["shift"] = shift
+    return w, counts
+
+
+#: 学習と予測の一致チェック（research/check_train_serve.py）が予測時の控えを残す日数。この期間に値の違う列を数える
+LIVE_KEEP_DAYS = 400
+
+
+def value_diffs(frame_e: pd.DataFrame, frame_b: pd.DataFrame, cols: list, a_start) -> tuple:
+    """
+    data-raw だけの値と 2009年〜の値が違う行の数を、列ごと・年ごとに数える（A の始まり以降の同じ（銘柄・日）の行。件数だけ）。
+    許容は学習と予測の一致チェック（check_train_serve.compare）と同じ（rtol 1e-6・atol 1e-9・両方欠測は同じ）。
+    予測も 2009年〜の値で作るので、切り替える前に控えた予測の行と比べない列（features.REDEFINED）を決めるのに使う。
+    返すもの: (列ごとの表, 比べた行の数)
+    """
+    import numpy as np
+
+    a_start = pd.Timestamp(a_start)
+    e = frame_e[frame_e["Date"] >= a_start]
+    b = frame_b[frame_b["Date"] >= a_start]
+    m = e[["Code", "Date"] + cols].merge(b[["Code", "Date"] + cols], on=["Code", "Date"], how="inner",
+                                          suffixes=("__e", "__b"))
+    recent = m["Date"] >= m["Date"].max() - pd.Timedelta(days=LIVE_KEEP_DAYS)
+    yr = m["Date"].dt.year
+    rows = []
+    for c in cols:
+        x = pd.to_numeric(m[c + "__b"], errors="coerce").to_numpy(dtype=float)
+        y = pd.to_numeric(m[c + "__e"], errors="coerce").to_numpy(dtype=float)
+        bad = ~np.isclose(x, y, rtol=1e-6, atol=1e-9, equal_nan=True)
+        if not bad.any():
+            continue
+        rec = {"column": c, "rows": int(bad.sum()), "recent": int((bad & recent.to_numpy()).sum()),
+               "base_nan_ext_value": int((np.isnan(x) & ~np.isnan(y)).sum()),
+               "base_value_ext_nan": int((~np.isnan(x) & np.isnan(y)).sum())}
+        for k, v in pd.Series(bad, index=m.index).groupby(yr).sum().items():
+            rec[f"y{int(k)}"] = int(v)
+        rows.append(rec)
+    out = pd.DataFrame(rows)
+    if len(out):
+        out = out.sort_values(["recent", "rows"], ascending=False).reset_index(drop=True)
+    return out, {"rows": int(len(m)), "recent_rows": int(recent.sum()), "cols": len(cols)}
+
+
+def print_value_diffs(d: pd.DataFrame, n: dict) -> None:
+    print(f"\n■ 値の作りの違い（A の始まり以降の同じ行 {n['rows']:,}行・{n['cols']}列。直近{LIVE_KEEP_DAYS}日 {n['recent_rows']:,}行）")
+    if not len(d):
+        print("  違う列は無い")
+        return
+    rec = d[d["recent"] > 0]
+    print(f"  違う行のある列 {len(d)}本 / そのうち直近{LIVE_KEEP_DAYS}日にも違う行がある列 {len(rec)}本（予測の控えと比べない列の候補）")
+    years = [c for c in d.columns if c.startswith("y")]
+    for r in rec.itertuples(index=False):
+        rr = r._asdict()
+        print(f"    {rr['column']:<30} 直近 {rr['recent']:>5} / 全 {rr['rows']:>6}（今の作りは欠測 {rr['base_nan_ext_value']:,}・"
+              f"2009年〜は欠測 {rr['base_value_ext_nan']:,}）/ 年ごと "
+              + " ".join(f"{k[1:]}:{int(rr[k])}" for k in years if pd.notna(rr.get(k)) and int(rr[k])))
+    old = d[d["recent"] == 0]
+    print(f"  直近{LIVE_KEEP_DAYS}日には違いが無い列 {len(old)}本（昔の行だけ違う。履歴の長さが足りない頃の値）")
+
+
+def verify_base(shifts, seeds, budget: float) -> int:
+    """今の本番（A0）と新しい本番（C）を同じ窓・同じ行で比べる。判定は回す前に決めた「平均が正・上の窓が過半」。"""
+    if MODEL in RANKERS:
+        raise SystemExit("確かめ（--verify-base）は分類のモデルだけ")
+    print("=" * 78)
+    print(f"実験160 の確かめ: 今の本番 対 新しい本番（{MODEL}・428列・物差し {metric_name(MODEL)}）")
+    for arm in VERIFY_ARMS:
+        print(f"  {VERIFY_LABELS[arm]}")
+    print(f"  窓は実験160 と同じ（ずらし {shifts}か月・種 {seeds}）。同じ（銘柄・日）の行で比べる")
+    print("=" * 78)
+    stamp = prepare()
+    cols = list(stamp["columns"])
+    a_start = pd.Timestamp(stamp["a_start"])
+    frame_e = model_frame(MODEL)
+    recs = {arm: tune_arm(arm, frame_e, cols, stamp, 0.0, compute=False) for arm in ARMS}
+    miss = [arm for arm, r in recs.items() if r is None]
+    if miss:
+        raise SystemExit(f"置き場に探索の値が無い: {miss}（先に実験160 の {MODEL} をそろえる）")
+    frame_b = base_frame(MODEL)
+    absent = [c for c in cols if c not in frame_b.columns]
+    if absent:
+        raise SystemExit(f"data-raw だけの学習データに {len(absent)}列が無い: {absent[:5]}")
+    if abs((pd.Timestamp(frame_b["Date"].min()) - a_start).days) > 7:
+        raise SystemExit(f"data-raw だけの学習データの最初の日 {frame_b['Date'].min().date()} が A の始まり {a_start.date()} と大きく違う")
+    p = plan(frame_e, a_start, shifts)
+    log(f"[data] 2009年〜の値の行 {len(frame_e):,} / data-raw だけの値の行 {len(frame_b):,}（{frame_b['Date'].min().date()}〜"
+        f"{frame_b['Date'].max().date()}）/ 窓 {int(p['use'].sum())}")
+    vd, vn = value_diffs(frame_e, frame_b, cols, a_start)
+    vd.to_csv(cpath("verify_value_diffs.csv"), index=False)
+    print_value_diffs(vd, vn)
+    tables, counts, complete = [], {}, True
+    for sh in shifts:
+        units = {arm: [] for arm in VERIFY_ARMS}
+        for sd in seeds:
+            units["C"].append(oof_unit("C", frame_e, cols, recs["C"]["params"], sh, sd, p, a_start, compute=False))
+            units["A"].append(oof_unit("A", frame_e, cols, recs["A"]["params"], sh, sd, p, a_start, compute=False))
+            units["A0"].append(oof_unit_base(frame_b, frame_e, cols, recs["A"]["params"], sh, sd, p, a_start,
+                                             compute=elapsed_min() < budget))
+        if any(u is None for u in units["C"]):
+            raise SystemExit(f"置き場に C の採点が無い（ずらし {sh}）。先に実験160 の {MODEL} をそろえる")
+        if any(u is None for u in units["A0"]):
+            complete = False
+            continue
+        avg = {arm: average(us) for arm, us in units.items() if us and all(u is not None for u in us)}
+        w, c = verify_windows(avg, sh)
+        tables.append(w)
+        counts[sh] = c
+        print(f"  ずらし{sh}か月: 採点した行 A0 {c['A0']:,} / C {c['C']:,} / 同じ行 {c['common']:,} / ラベルの食い違い "
+              f"{c['label_mismatch']}")
+    summary = {"model": MODEL, "counts": counts, "complete": bool(complete)}
+    if not complete:
+        print("  時間切れで A0 がそろっていない。同じ入口でもう一度回すと続きから")
+    else:
+        w = pd.concat(tables, ignore_index=True).dropna(subset=["A0", "C"])
+        w.to_csv(cpath("windows_verify_base.csv"), index=False)
+        j = E151.judge_up((w["C"] - w["A0"]).to_numpy())
+        summary["result"] = {"mean_A0": float(w["A0"].mean()), "mean_C": float(w["C"].mean()), **j}
+        print(f"\n■ 確かめ（窓ごと・種 {len(seeds)}つの平均。{metric_name(MODEL)}）")
+        print(f"  C−A0: A0 {w['A0'].mean():.4f} / C {w['C'].mean():.4f} / 差 {j['mean']:+.4f}（SE {j['se']:.4f}・"
+              f"z {j['z']:+.2f}）/ C が上の窓 {j['wins']}/{j['n']}（{j['need']} 以上）/ 同じ窓 {j['ties']}")
+        if "A" in w.columns and w["A"].notna().all():
+            ja = E151.judge_up((w["C"] - w["A"]).to_numpy())
+            jb = E151.judge_up((w["A"] - w["A0"]).to_numpy())
+            summary["reference"] = {"C_minus_A": ja, "A_minus_A0": jb, "mean_A": float(w["A"].mean())}
+            print(f"  参考 C−A（実験160 の比べ方を同じ行で）: 差 {ja['mean']:+.4f}（z {ja['z']:+.2f}）/ C が上の窓 "
+                  f"{ja['wins']}/{ja['n']}")
+            print(f"  参考 A−A0（同じ形で値の作りだけ違う）: 差 {jb['mean']:+.4f}（z {jb['z']:+.2f}）/ A が上の窓 "
+                  f"{jb['wins']}/{jb['n']}")
+        print("\n■ 判定（回す前に決めた: 平均が正・上の窓が過半）: 新しい本番の作りは "
+              + ("「上がる」→ 本番を新しい作りにする案を出す（決めるのは運用者）" if j["up"]
+                 else "「上がる」とは言えない（入れる前に運用者に相談）"))
+    summary["minutes"] = round(elapsed_min(), 1)
+    with open(cpath("verify_base.json"), "w", encoding="utf-8") as fh:
+        json.dump(summary, fh, ensure_ascii=False, indent=1, default=str)
+    return 0
+
+
 def export_params() -> int:
     """
     置き場の探索の結果（params_A.json・params_C.json）を、丸めずに腕ごとに1行（`[params] {JSON}`）で出して終わる。
@@ -653,6 +868,9 @@ def main(argv=None) -> int:
     ap.add_argument("--raw-dir", default=None, help="手元の確かめだけ: 保管の変換を通さず、この置き場で表を作る")
     ap.add_argument("--export-params", action="store_true",
                     help="置き場の探索の結果を丸めずに出して終わる（表は作らない。本番の学習に写すため）")
+    ap.add_argument("--verify-base", action="store_true",
+                    help="確かめ: 今の本番の作り（data-raw だけの値・A）と新しい本番の作り（2009年〜の値・C）を同じ窓・同じ行で比べる"
+                         "（分類のモデルだけ。実験160 のそのモデルがそろってから）")
     args = ap.parse_args(argv)
     if args.raw_dir and os.environ.get("GITHUB_ACTIONS") == "true":
         raise SystemExit("--raw-dir は手元の確かめだけ（Actions では保管の変換から作る）")
@@ -662,6 +880,8 @@ def main(argv=None) -> int:
     TRIALS.update({"A": int(args.trials_a), "C": int(args.trials_c)})
     shifts = [int(x) for x in args.shifts.split(",") if x.strip()]
     seeds = [int(x) for x in args.seeds.split(",") if x.strip()]
+    if args.verify_base:
+        return verify_base(shifts, seeds, float(args.budget))
     deadline = T0 + float(args.budget) * 60.0
     print("=" * 78)
     print(f"実験160 昔のデータ（2009年〜）を足して探索し直す形を {MODEL} で確かめる（428列。物差し {metric_name(MODEL)}）")

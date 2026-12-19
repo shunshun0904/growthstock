@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.join(ROOT, "research", "exp"))
 import e160_old_data_rest as E  # noqa: E402
 import features as F  # noqa: E402
 import ltr  # noqa: E402
+import tuning  # noqa: E402
 import tuning_multi as TM  # noqa: E402
 
 
@@ -161,10 +162,10 @@ class 差し替え(unittest.TestCase):
                 ft = FakeTrial()
                 TM.SPACES[base](ft)
                 self.assertEqual(ft.floats["learning_rate"], (0.002, 0.12))
-            self.assertEqual(TM.N_ESTIMATORS, 200)                            # 抜けると元に戻る
+            self.assertEqual(TM.N_ESTIMATORS, tuning.SEARCH_N_ESTIMATORS)     # 抜けると元に戻る（2026-12-19 から本番も 500）
             ft = FakeTrial()
             TM.SPACES[base](ft)
-            self.assertEqual(ft.floats["learning_rate"], (0.01, 0.2))
+            self.assertEqual(ft.floats["learning_rate"], tuning.lr_range(tuning.SEARCH_N_ESTIMATORS))
             with E.tm_space(algo, "A"):
                 self.assertEqual(TM.N_ESTIMATORS, 200)
                 ft = FakeTrial()
@@ -179,8 +180,7 @@ class 差し替え(unittest.TestCase):
             self.assertEqual(p["n_estimators"], 500)
             self.assertEqual(ft.floats["learning_rate"], (0.002, 0.12))
         self.assertIs(ltr.search_space, orig)
-        with E.ranker_space("A"):
-            self.assertIs(ltr.search_space, orig)
+        with E.ranker_space("A"):                                             # 本番の本数によらず A は 200本・0.01〜0.2
             ft = FakeTrial()
             p = ltr.search_space(ft)
             self.assertEqual((p["n_estimators"], ft.floats["learning_rate"]), (200, (0.01, 0.2)))
@@ -190,7 +190,9 @@ class 差し替え(unittest.TestCase):
         with E.trees("C"):
             self.assertEqual(TM.build("xgb", {}, y).get_params()["n_estimators"], 500)
             self.assertEqual(TM.build("cat_k15", {}, y).get_params()["iterations"], 500)
-        self.assertEqual(TM.build("xgb", {}, y).get_params()["n_estimators"], 200)
+        with E.trees("A"):
+            self.assertEqual(TM.build("xgb", {}, y).get_params()["n_estimators"], 200)
+        self.assertEqual(TM.build("xgb", {}, y).get_params()["n_estimators"], tuning.SEARCH_N_ESTIMATORS)
 
 
 class 探索に使う行(unittest.TestCase):
@@ -300,7 +302,7 @@ class 腕の探索(unittest.TestCase):
             self.assertEqual(rec["_cv"]["n_estimators"], 500)
             self.assertEqual(rec["_trials"], 3)
             self.assertTrue(0.002 <= rec["params"]["learning_rate"] <= 0.12)
-            self.assertEqual(TM.N_ESTIMATORS, 200)                            # 探索の後は元の本数
+            self.assertEqual(TM.N_ESTIMATORS, tuning.SEARCH_N_ESTIMATORS)     # 探索の後は元の本数
             with open(os.path.join(self.dir, "params_C.json"), encoding="utf-8") as fh:
                 self.assertEqual(json.load(fh)["_key"]["lr"], [0.002, 0.12])
             again = E.tune_arm("C", self.df, ["x1", "x2"], self.stamp, time.time() - 1)
@@ -500,6 +502,120 @@ class 準備と入口(unittest.TestCase):
     def test_知らないモデルは止める(self):
         with self.assertRaises(SystemExit):
             E.main(["--model", "logit", "--dry"])
+
+
+class 確かめ_今の本番対新しい本番(unittest.TestCase):
+    """--verify-base（運用者の選択 2026-12-19「今の本番 対 新しい本番（推奨）」）。値は合成。"""
+
+    def setUp(self):
+        self.keep = (E.MODEL, E.TAG, E.CACHE, E.EXT_RAW, E.E146.fit_score)
+        self.dir = tempfile.mkdtemp()
+        E.configure("lgbm")
+        E.CACHE = self.dir
+        self.seen = []
+
+        def fake(model, frame, cols, params, seed, tr, te):
+            self.seen.append({"frame": id(frame), "tr_min": frame.loc[tr, "Date"].min(),
+                              "tr_max": frame.loc[tr, "Date"].max(), "n_te": int(te.sum()), "trees": TM.N_ESTIMATORS,
+                              "te_min": frame.loc[te, "Date"].min(), "te_max": frame.loc[te, "Date"].max()})
+            return np.linspace(0, 1, int(te.sum()))
+
+        E.E146.fit_score = fake
+        d = pd.bdate_range("2012-01-02", "2024-12-31")
+        self.ext = pd.DataFrame({"Date": np.repeat(d, 2), "Code": np.tile(["99990", "99991"], len(d)),
+                                 "label": np.tile([0, 1], len(d)).astype(float), "x1": 0.0})
+        # data-raw だけの表: A の始まりから。1銘柄だけ多い日がある（data-raw にだけある行）
+        b = self.ext[self.ext["Date"] >= T("2018-04-03")]
+        extra = b.iloc[:3].assign(Code="99992")
+        self.base = pd.concat([b, extra], ignore_index=True).sort_values(["Date", "Code"]).reset_index(drop=True)
+
+    def tearDown(self):
+        E.MODEL, E.TAG, E.CACHE, E.EXT_RAW, E.E146.fit_score = self.keep
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_A0は実験160と同じ窓で_dataRawだけの行で学習と採点(self):
+        a_start = T("2018-04-03")
+        p = E.plan(self.ext, a_start, [0])
+        oc = E.oof_unit("C", self.ext, ["x1"], {"c": 1}, 0, 42, p, a_start)
+        n_c = len(self.seen)
+        o0 = E.oof_unit_base(self.base, self.ext, ["x1"], {"a": 1}, 0, 42, p, a_start)
+        a0 = self.seen[n_c:]
+        self.assertEqual(set(o0["fold"]), set(oc["fold"]))                    # 同じ窓
+        self.assertTrue(all(s["frame"] == id(self.base) for s in a0))          # data-raw だけの表で学習・採点
+        self.assertTrue(all(s["tr_min"] >= a_start and s["trees"] == 200 for s in a0))
+        for f, g in oc.groupby("fold"):                                       # 窓の中の日付は同じ範囲
+            h = o0[o0["fold"] == f]
+            self.assertEqual((h["Date"].min(), h["Date"].max()), (g["Date"].min(), g["Date"].max()))
+        again = E.oof_unit_base(self.base, self.ext, ["x1"], {"a": 1}, 0, 42, p, a_start, compute=False)
+        self.assertTrue(again.equals(o0))                                    # 置いた結果を読む
+        self.assertIsNone(E.oof_unit_base(self.base, self.ext, ["x1"], {"b": 2}, 0, 42, p, a_start, compute=False))
+
+    def test_同じ行にそろえて窓ごとに比べ_ラベルが食い違えば止める(self):
+        rng = np.random.default_rng(0)
+        n = 400
+        o = pd.DataFrame({"Date": pd.bdate_range("2021-01-04", periods=n), "Code": "99990",
+                          "label": np.tile([0, 1], n // 2), "fold": 1})
+        c = o.assign(score=rng.random(n))
+        a = o.assign(score=rng.random(n))
+        a0 = pd.concat([o.assign(score=rng.random(n)),
+                        pd.DataFrame({"Date": [T("2021-01-04")], "Code": ["99992"], "label": [1], "fold": [1],
+                                      "score": [0.5]})], ignore_index=True)
+        w, cnt = E.verify_windows({"A0": a0, "C": c, "A": a}, 0)
+        self.assertEqual((cnt["A0"], cnt["C"], cnt["common"], cnt["label_mismatch"]), (n + 1, n, n, 0))
+        self.assertTrue(set(w.columns) >= {"fold", "shift", "A0", "C", "A"})
+        from sklearn.metrics import average_precision_score
+        self.assertAlmostEqual(float(w["C"].iloc[0]), average_precision_score(c["label"], c["score"]))
+        bad = c.copy()
+        bad.loc[0, "label"] = 1 - bad.loc[0, "label"]
+        with self.assertRaises(SystemExit):
+            E.verify_windows({"A0": a0, "C": bad}, 0)
+
+    def test_入口からつながり_ランキングは止める(self):
+        seen = {}
+        keep = E.verify_base
+        E.verify_base = lambda shifts, seeds, budget: seen.update(shifts=shifts, seeds=seeds) or 0
+        try:
+            self.assertEqual(E.main(["--model", "lgbm", "--verify-base"]), 0)
+        finally:
+            E.verify_base = keep
+            E.configure("lgbm")
+            E.CACHE = self.dir
+        self.assertEqual((seen["shifts"], seen["seeds"]), ([0, 2, 4], [42, 7, 123]))
+        with model("ltr", self.dir), self.assertRaises(SystemExit):
+            E.verify_base([0], [42], 10.0)
+
+    def test_値の作りの違いを列ごと年ごとに数える(self):
+        import io
+        from contextlib import redirect_stdout
+
+        d = pd.bdate_range("2018-04-02", "2024-12-31")
+        b = pd.DataFrame({"Date": d, "Code": "99990", "same": 1.0, "old": 2.0, "new": 3.0})
+        e = b.copy()
+        e.loc[e["Date"] < T("2019-01-01"), "old"] = 9.0                       # 昔の行だけ違う
+        e.loc[e["Date"] >= T("2024-06-03"), "new"] = 9.0                      # 直近も違う
+        b.loc[b["Date"] >= T("2024-12-02"), "new"] = np.nan                   # 今の作りは欠測
+        e.loc[e.index[:5], "same"] = 1.0 + 1e-9                               # 一致チェックの許容の中
+        out, n = E.value_diffs(e, b, ["same", "old", "new"], T("2018-04-03"))
+        self.assertEqual(n["rows"], int((d >= T("2018-04-03")).sum()))
+        self.assertEqual(list(out["column"]), ["new", "old"])                 # 直近に違いのある列が先
+        r = out.set_index("column")
+        self.assertGreater(r.loc["new", "recent"], 0)
+        self.assertEqual(r.loc["old", "recent"], 0)
+        self.assertEqual(r.loc["new", "base_nan_ext_value"], int((d >= T("2024-12-02")).sum()))
+        self.assertEqual(r.loc["old", "y2018"], int(((d >= T("2018-04-03")) & (d < T("2019-01-01"))).sum()))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            E.print_value_diffs(out, n)
+        self.assertIn("直近400日にも違う行がある列 1本", buf.getvalue())
+
+    def test_dataRawだけの学習データが無ければ止める(self):
+        keep = E.BASE_DATASET
+        E.BASE_DATASET = os.path.join(self.dir, "none.parquet")
+        try:
+            with self.assertRaises(SystemExit):
+                E.base_frame("lgbm")
+        finally:
+            E.BASE_DATASET = keep
 
 
 if __name__ == "__main__":

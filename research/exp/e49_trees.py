@@ -66,7 +66,7 @@ OUTCOME = TP.OUTCOME_COL             # ret_o1_20（翌営業日の寄り買い�
 #: 腕 -> (木の本数, 学習率の範囲)
 ARMS = {
     "A": (200, tuning.lr_range(200)),
-    "B": (500, tuning.lr_range(500)),
+    "B": (500, (0.004, 0.08)),          # 回したときの tuning.lr_range(500)（歩幅の合計 2〜40。2026-12-19 から lr_range(500) は 0.002〜0.12）
     "C": (500, tuning.lr_range(200)),
 }
 LABELS = {"A": "A 木200本・学習率 0.01〜0.2（週次と同じ）",

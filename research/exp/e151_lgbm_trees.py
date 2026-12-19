@@ -56,10 +56,11 @@ DATA_DIR = lab.DATA_DIR
 CACHE = os.path.join(DATA_DIR, "oof", TAG)
 BASE_DATASET = os.path.join(DATA_DIR, "dataset.parquet")
 ARMS = ("A", "B")
-TREES = {"A": tuning.SEARCH_N_ESTIMATORS, "B": 500}
+#: A は回したときの本番の 200本（tuning.SEARCH_N_ESTIMATORS は 2026-12-19 から 500。回し直しても同じ実験になるように書く）
+TREES = {"A": 200, "B": 500}
 TRIALS = {"A": 50, "B": 100}
 #: 学習率の探索範囲。A は今の決まり（本数に合わせる。200本で 0.01〜0.2）、B は運用者の選択「0.002〜0.12」
-LR = {"A": tuning.lr_range(tuning.SEARCH_N_ESTIMATORS), "B": (0.002, 0.12)}
+LR = {"A": tuning.lr_range(200), "B": (0.002, 0.12)}
 LABELS = {"A": "A 今の作り（200本・50試行）", "B": "B 新しい作り（500本・100試行）"}
 N_SPLITS = 5
 SEEDS = (42, 7, 123)
