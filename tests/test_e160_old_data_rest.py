@@ -459,6 +459,44 @@ class 準備と入口(unittest.TestCase):
             else:
                 os.environ["GITHUB_ACTIONS"] = keep
 
+    def test_探索の結果を丸めずに出して終わる(self):
+        import io
+        from contextlib import redirect_stdout
+
+        d = tempfile.mkdtemp()
+        try:
+            with model("xgb", d):
+                rec = {"params": {"learning_rate": 0.012345678901234567, "max_depth": 7, "n_estimators": 500},
+                       "_cv": {"mean_pr_auc": 0.3595, "n_estimators": 500}, "_key": {"trees": 500}, "_trials": 100,
+                       "_seconds": 37140, "_runs": 3}
+                with open(os.path.join(d, "params_C.json"), "w", encoding="utf-8") as fh:
+                    json.dump(rec, fh)
+                buf = io.StringIO()
+                keep = E.configure
+                E.configure = lambda m: None                                   # 置き場は model() で決めたまま
+                try:
+                    with redirect_stdout(buf):
+                        self.assertEqual(E.main(["--model", "xgb", "--export-params"]), 0)
+                finally:
+                    E.configure = keep
+                lines = [x for x in buf.getvalue().splitlines() if x.startswith("[params] {")]
+                self.assertEqual(len(lines), 1)                                # A は置き場に無い
+                out = json.loads(lines[0][len("[params] "):])
+                self.assertEqual(out["arm"], "C")
+                self.assertEqual(out["params"]["learning_rate"], 0.012345678901234567)   # 丸めない
+                self.assertEqual(out["params"]["n_estimators"], 500)
+                self.assertEqual((out["trials"], out["runs"]), (100, 3))
+                self.assertIn("A: 置き場に無い", buf.getvalue())
+                os.remove(os.path.join(d, "params_C.json"))
+                E.configure = lambda m: None
+                try:
+                    with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                        E.main(["--model", "xgb", "--export-params"])           # どちらも無ければ止める
+                finally:
+                    E.configure = keep
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
     def test_知らないモデルは止める(self):
         with self.assertRaises(SystemExit):
             E.main(["--model", "logit", "--dry"])

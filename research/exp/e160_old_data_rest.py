@@ -611,6 +611,29 @@ def window_table(oofs: dict, shifts) -> pd.DataFrame:
     return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(columns=["fold", "shift", *ARMS])
 
 
+def export_params() -> int:
+    """
+    置き場の探索の結果（params_A.json・params_C.json）を、丸めずに腕ごとに1行（`[params] {JSON}`）で出して終わる。
+    本番の学習に実験160 の値をそのまま写すため（運用者の選択 2026-12-19「7本とも C」・「探索はせず実験160 で探した値で学習だけ」）。
+    値は JSON の浮動小数点のまま（Python の repr と同じで、読み直すと同じ値になる）。出すのは探索の値と記録（_cv）だけ。
+    """
+    found = 0
+    for arm in ARMS:
+        p = cpath(f"params_{arm}.json")
+        if not os.path.exists(p):
+            print(f"[params] {MODEL} {arm}: 置き場に無い")
+            continue
+        with open(p, encoding="utf-8") as fh:
+            rec = json.load(fh)
+        out = {"model": MODEL, "arm": arm, "params": rec["params"], "cv": rec.get("_cv"), "key": rec.get("_key"),
+               "trials": rec.get("_trials"), "seconds": rec.get("_seconds"), "runs": rec.get("_runs")}
+        print("[params] " + json.dumps(out, ensure_ascii=False, sort_keys=True))
+        found += 1
+    if not found:
+        raise SystemExit(f"{MODEL}: 置き場に探索の結果が無い（{CACHE}）")
+    return 0
+
+
 def short(params: dict) -> str:
     skip = {"objective", "boosting_type", "n_jobs", "verbose", "random_state", "subsample_freq"}
     return ", ".join(f"{k} {v:.4g}" if isinstance(v, float) else f"{k} {v}"
@@ -628,10 +651,14 @@ def main(argv=None) -> int:
     ap.add_argument("--rebuild", action="store_true", help="表を作り直す（以前の結果は使えなくなる）")
     ap.add_argument("--dry", action="store_true", help="表と窓の行数だけ出す（探索・学習しない）")
     ap.add_argument("--raw-dir", default=None, help="手元の確かめだけ: 保管の変換を通さず、この置き場で表を作る")
+    ap.add_argument("--export-params", action="store_true",
+                    help="置き場の探索の結果を丸めずに出して終わる（表は作らない。本番の学習に写すため）")
     args = ap.parse_args(argv)
     if args.raw_dir and os.environ.get("GITHUB_ACTIONS") == "true":
         raise SystemExit("--raw-dir は手元の確かめだけ（Actions では保管の変換から作る）")
     configure(args.model)
+    if args.export_params:
+        return export_params()
     TRIALS.update({"A": int(args.trials_a), "C": int(args.trials_c)})
     shifts = [int(x) for x in args.shifts.split(",") if x.strip()]
     seeds = [int(x) for x in args.seeds.split(",") if x.strip()]
