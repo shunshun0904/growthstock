@@ -1511,6 +1511,8 @@ class 本番のプリセット(unittest.TestCase):
         lines = [ln.strip() for ln in open(path, encoding="utf-8")
                  if ln.strip() and not ln.startswith("#")]
         self.assertEqual(lines[0], F.DEFAULT_PRESET)
+        # 2026-12-19 から本番の列だけ（研究用の比較の2つは週次の探索から外した。運用者の選択「週次の探索から外す（推奨）」。§135-3）
+        self.assertEqual(lines, [F.DEFAULT_PRESET])
 
     def test_追加モデルの探索も本番の列(self):
         """追加4モデルの週次探索（e15_tune_all）も本番の列で探索する。"""
