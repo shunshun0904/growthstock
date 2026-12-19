@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -607,6 +608,14 @@ class 確かめ_今の本番対新しい本番(unittest.TestCase):
         with redirect_stdout(buf):
             E.print_value_diffs(out, n)
         self.assertIn("直近400日にも違う行がある列 1本", buf.getvalue())
+
+    def test_確かめの回は探索の値も丸めずに出す(self):
+        calls = []
+        with mock.patch.object(E, "export_params", side_effect=lambda: calls.append("export") or 0), \
+                mock.patch.object(E, "prepare", side_effect=SystemExit("stop")):
+            with self.assertRaises(SystemExit):
+                E.verify_base([0], [42], 10.0)
+        self.assertEqual(calls, ["export"])
 
     def test_dataRawだけの学習データが無ければ止める(self):
         keep = E.BASE_DATASET

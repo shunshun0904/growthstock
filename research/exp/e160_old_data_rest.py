@@ -759,6 +759,9 @@ def verify_base(shifts, seeds, budget: float) -> int:
         print(f"  {VERIFY_LABELS[arm]}")
     print(f"  窓は実験160 と同じ（ずらし {shifts}か月・種 {seeds}）。同じ（銘柄・日）の行で比べる")
     print("=" * 78)
+    # 本番の学習に写す探索の値も、丸めずに出す（--export-params と同じ行）。値の取り出しの回を別に回さずに済む
+    # （同じ実験名の順番待ちは1つしか持てないので、続けて2つ起動すると前の待ちが取り消される）
+    export_params()
     stamp = prepare()
     cols = list(stamp["columns"])
     a_start = pd.Timestamp(stamp["a_start"])
