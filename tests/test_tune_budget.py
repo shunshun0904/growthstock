@@ -160,7 +160,7 @@ class TestLgbmTune(unittest.TestCase):
                                     "classifier").n_trials, 100)
         # 木の本数が違う探索も 100
         prev2 = json.loads(json.dumps(prev))
-        prev2["_cv"]["n_estimators"] = 500
+        prev2["_cv"]["n_estimators"] = 200                          # 2026-12-19 の週次までの本数（今は 500）
         self.assertEqual(R.plan_for(prev2, cols, spec, tuning.PRODUCTION_CV, tuning.PRODUCTION_OBJECTIVE,
                                     "classifier").n_trials, 100)
 

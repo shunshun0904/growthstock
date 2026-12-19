@@ -1,41 +1,48 @@
 {
-  "_source": "週次の探索（Retrain Weekly run 48922785574・3de6792。2025-10-14 までの 18,520件・50試行・5分割・目的は検証分割の日付内 NDCG@5）",
-  "_features_sig": "7091517f6ec2",
-  "_n_features": 373,
-  "_cutoff": "2025-10-14",
+  "_source": "実験160 の C（2009年〜の行・木500本・100試行・学習率 0.002〜0.12）の探索の値を丸めずに写した（2026-12-19。運用者の選択「7本とも C」「探索はせず実験160 で探した値で学習だけ」。docs/MODEL_ADOPTION_RULES.md §135-2）。探索は 2025-10-21 までの 36,819行・100試行・5分割",
+  "_features_sig": "6d8318b06db0",
+  "_n_features": 428,
+  "_cutoff": "2025-10-21",
   "_cv": {
+    "best_trial": 89,
+    "minutes": 45.8,
+    "n_days": 3670,
+    "n_rows": 36819,
+    "n_splits": 5,
+    "n_trials": 100,
+    "ndcg": 0.6766,
+    "ndcg_folds": [
+      0.6738,
+      0.6828,
+      0.6734,
+      0.6752,
+      0.6779
+    ],
     "objective": "検証分割の日付内 NDCG@5（候補5件以上の日。利得は20営業日目の終値の段階 0〜4）",
     "scheme": "year_cap_date",
-    "n_splits": 5,
-    "n_trials": 50,
     "seed": 0,
-    "best_trial": 44,
-    "ndcg": 0.6639,
-    "ndcg_folds": [
-      0.6625,
-      0.6525,
-      0.6661,
-      0.6721,
-      0.6665
-    ],
-    "n_rows": 18520,
-    "n_days": 1778,
-    "train_from": "2018-04-03",
-    "train_to": "2025-10-14",
-    "minutes": 16.6
+    "train_from": "2009-11-05",
+    "train_to": "2025-10-21",
+    "warm_start": false,
+    "trial_mode": "full",
+    "trial_reason": "実験160 の C（2009年〜の行・木500本・100試行・学習率 0.002〜0.12）の探索の値を丸めずに写した（2026-12-19。運用者の選択「7本とも C」「探索はせず実験160 で探した値で学習だけ」。docs/MODEL_ADOPTION_RULES.md §135-2）",
+    "lr_range": [
+      0.002,
+      0.12
+    ]
   },
   "params": {
     "boosting_type": "gbdt",
-    "n_estimators": 200,
-    "subsample_freq": 1,
+    "colsample_bytree": 0.724260635105757,
+    "learning_rate": 0.010459711877088005,
+    "min_child_samples": 113,
+    "n_estimators": 500,
     "n_jobs": -1,
-    "verbose": -1,
-    "learning_rate": 0.013710519549565857,
-    "num_leaves": 9,
-    "min_child_samples": 232,
-    "subsample": 0.8816255326677284,
-    "colsample_bytree": 0.799031196056216,
-    "reg_alpha": 0.8423969785431219,
-    "reg_lambda": 0.004670233754369983
+    "num_leaves": 99,
+    "reg_alpha": 1.4217017667729237e-08,
+    "reg_lambda": 3.892628733394603e-06,
+    "subsample": 0.9197019442421216,
+    "subsample_freq": 1,
+    "verbose": -1
   }
 }

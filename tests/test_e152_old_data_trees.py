@@ -112,7 +112,7 @@ class 続きから探索する(unittest.TestCase):
         with E.resumable_study(self.db, "s", 4, time.time() + 3600):
             got = self.tune(4)
         self.assertEqual(E.trials_done(self.db, "s"), 4)
-        self.assertEqual(got["n_estimators"], 200)
+        self.assertEqual(got["n_estimators"], tuning.SEARCH_N_ESTIMATORS)  # 本数を渡さない探索は本番の本数（12/19 から 500）
         with E.resumable_study(self.db, "s", 4, time.time() + 3600):  # そろった後は試行を足さない
             again = self.tune(4)
         self.assertEqual(E.trials_done(self.db, "s"), 4)

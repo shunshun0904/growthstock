@@ -69,6 +69,22 @@ OOF_MIN_TRAIN_MONTHS = 36
 OOF_TEST_MONTHS = 6
 OOF_STEP_MONTHS = 6
 
+#: out-of-fold の窓の起点（最初の訓練の始まり。2026-12-19 から）。学習データを 2009年からにした（実験160 の C の形。
+#: docs/MODEL_ADOPTION_RULES.md §135-2）あとも、窓（テストの期間）は、data-raw だけで作った学習データ（最初の日 2018-04-03）で
+#: 作っていた今までの窓と同じにする（運用者の選択 2026-12-19「今と同じ期間（推奨）」。2021年春からの約11窓）。各窓の学習には、
+#: その窓の訓練の終わりまでのすべての行（2009年から）を使う。画面の百分位（pctHistorical）の基準と較正表は、この窓の採点で作る
+OOF_FROM = "2018-04-03"
+
+
+def oof_folds(dates) -> list:
+    """out-of-fold の窓（OOF_FROM を起点に 36ヶ月 / 6ヶ月 / 6ヶ月、エンバーゴ = ラベル確定に要る営業日数）。4つのモデルの型で共通。"""
+    import walkforward as WF
+
+    d = pd.to_datetime(pd.Series(dates))
+    return WF.make_folds(d[d >= pd.Timestamp(OOF_FROM)], min_train_months=OOF_MIN_TRAIN_MONTHS,
+                         test_months=OOF_TEST_MONTHS, step_months=OOF_STEP_MONTHS,
+                         embargo_days=B.RISE_HORIZON, start=OOF_FROM)
+
 
 def oof_scores(ds: pd.DataFrame, cols: List[str], params: Dict) -> pd.DataFrame:
     """
@@ -76,14 +92,11 @@ def oof_scores(ds: pd.DataFrame, cols: List[str], params: Dict) -> pd.DataFrame:
 
     較正表とスコア帯統計はこれで作る。全期間で学習したモデルの
     自己採点を使うと、訓練データを当てているだけの楽観的な表になる。
+    窓は oof_folds（2018-04-03 起点）。各窓の学習は、窓の訓練の終わりまでのすべての行（2009年から）。
     """
     import lightgbm as lgb
-    import walkforward as WF
 
-    folds = WF.make_folds(pd.to_datetime(ds["Date"]),
-                          min_train_months=OOF_MIN_TRAIN_MONTHS,
-                          test_months=OOF_TEST_MONTHS, step_months=OOF_STEP_MONTHS,
-                          embargo_days=B.RISE_HORIZON)
+    folds = oof_folds(ds["Date"])
     d = pd.to_datetime(ds["Date"])
     parts = []
     for f in folds:

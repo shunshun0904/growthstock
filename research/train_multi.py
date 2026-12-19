@@ -69,8 +69,7 @@ import lab as L  # noqa: E402
 import label_specs as LS
 import model_artifacts as A
 from train_production import (  # noqa: E402
-    DATA_DIR, MODEL_DIR, OOF_MIN_TRAIN_MONTHS, OOF_STEP_MONTHS,
-    OOF_TEST_MONTHS, OUTCOME_COL, calibration, oof_metrics, score_bands,
+    DATA_DIR, MODEL_DIR, OUTCOME_COL, calibration, oof_folds, oof_metrics, score_bands,
 )
 
 
@@ -78,17 +77,11 @@ def oof_scores(algo: str, ds: pd.DataFrame, cols: List[str]) -> pd.DataFrame:
     """
     各行を「その行より前のデータだけで学習したモデル」で採点する。
 
-    分割は train_production.oof_scores と同じ（36ヶ月 / 6ヶ月 / 6ヶ月、
-    エンバーゴ = ラベル確定に要る営業日数）。ここをモデルごとに変えると、
+    分割は train_production.oof_scores と同じ（train_production.oof_folds: 2018-04-03 起点で 36ヶ月 / 6ヶ月 / 6ヶ月、
+    エンバーゴ = ラベル確定に要る営業日数。各窓の学習は窓の訓練の終わりまでのすべての行）。ここをモデルごとに変えると、
     画面に並べたときの pctHistorical が互いに比較できなくなる。
     """
-    import walkforward as WF
-
-    folds = WF.make_folds(pd.to_datetime(ds["Date"]),
-                          min_train_months=OOF_MIN_TRAIN_MONTHS,
-                          test_months=OOF_TEST_MONTHS,
-                          step_months=OOF_STEP_MONTHS,
-                          embargo_days=B.RISE_HORIZON)
+    folds = oof_folds(ds["Date"])
     d = pd.to_datetime(ds["Date"])
     parts = []
     for f in folds:

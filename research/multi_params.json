@@ -2,55 +2,55 @@
   "cat": {
     "_cv": {
       "algo": "cat",
-      "base_rate": 0.1791,
-      "features_sig": "7091517f6ec2",
+      "base_rate": 0.197,
+      "features_sig": "6d8318b06db0",
       "fold_scores": [
-        0.2963,
-        0.3056,
-        0.3107,
-        0.3166,
-        0.2964
+        0.353,
+        0.3664,
+        0.3521,
+        0.3588,
+        0.3599
       ],
       "fold_windows": [
         {
-          "n_train": 14857,
-          "n_valid": 3671,
-          "pos_rate": 0.1893,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-05-09",
-          "valid_to": "2025-10-09"
+          "n_train": 29456,
+          "n_valid": 7380,
+          "pos_rate": 0.1999,
+          "train_to": "2025-10-20",
+          "valid_from": "2009-11-11",
+          "valid_to": "2025-10-21"
         },
         {
-          "n_train": 15028,
-          "n_valid": 3500,
-          "pos_rate": 0.1809,
-          "train_to": "2025-10-09",
-          "valid_from": "2018-04-03",
+          "n_train": 29634,
+          "n_valid": 7202,
+          "pos_rate": 0.2033,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-06",
+          "valid_to": "2025-10-20"
+        },
+        {
+          "n_train": 29490,
+          "n_valid": 7346,
+          "pos_rate": 0.1966,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-09",
           "valid_to": "2025-10-14"
         },
         {
-          "n_train": 14773,
-          "n_valid": 3755,
-          "pos_rate": 0.1739,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-04",
-          "valid_to": "2025-10-02"
+          "n_train": 29307,
+          "n_valid": 7529,
+          "pos_rate": 0.1918,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-12",
+          "valid_to": "2025-10-16"
         },
         {
-          "n_train": 14729,
-          "n_valid": 3799,
-          "pos_rate": 0.1753,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-13",
-          "valid_to": "2025-09-29"
-        },
-        {
-          "n_train": 14725,
-          "n_valid": 3803,
-          "pos_rate": 0.1762,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-06",
-          "valid_to": "2025-10-07"
+          "n_train": 29457,
+          "n_valid": 7379,
+          "pos_rate": 0.1937,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-05",
+          "valid_to": "2025-10-15"
         }
       ],
       "label_spec": {
@@ -67,81 +67,88 @@
         "version": "fixed_return_v1",
         "vol_norm_k": null
       },
-      "mean_pr_auc": 0.3051,
-      "mean_roc_auc": 0.6802,
-      "n_estimators": 200,
-      "n_features": 373,
+      "lr_range": [
+        0.002,
+        0.12
+      ],
+      "mean_pr_auc": 0.3581,
+      "mean_roc_auc": 0.7031,
+      "n_estimators": 500,
+      "n_features": 428,
       "n_splits": 5,
-      "n_trials": 50,
+      "n_trials": 100,
       "objective": "pr_auc",
-      "objective_value": 0.3051,
-      "preset": "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial",
+      "objective_value": 0.3581,
+      "preset": "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial_edinet_mrgw",
       "scheme": "year_cap_date",
-      "std": 0.0079,
-      "train_rows": 18528,
-      "train_to": "2025-10-14"
+      "std": 0.0052,
+      "train_rows": 36836,
+      "train_to": "2025-10-21",
+      "trial_mode": "full",
+      "trial_reason": "実験160 の C（2009年〜の行・木500本・100試行・学習率 0.002〜0.12）の探索の値を丸めずに写した（2026-12-19。運用者の選択「7本とも C」「探索はせず実験160 で探した値で学習だけ」。docs/MODEL_ADOPTION_RULES.md §135-2）",
+      "warm_start": false
     },
     "params": {
-      "bagging_temperature": 0.24894753773257206,
-      "border_count": 32,
-      "depth": 5,
-      "l2_leaf_reg": 9.612813027922522,
-      "learning_rate": 0.04487253116696494,
-      "random_strength": 0.024122350637719607
+      "bagging_temperature": 1.7485604779077146,
+      "border_count": 64,
+      "depth": 7,
+      "l2_leaf_reg": 28.85914165558743,
+      "learning_rate": 0.041038669623026686,
+      "random_strength": 0.08887151806312682
     }
   },
   "cat_k15": {
     "_cv": {
       "algo": "cat_k15",
-      "base_rate": 0.1068,
-      "features_sig": "7091517f6ec2",
+      "base_rate": 0.1187,
+      "features_sig": "6d8318b06db0",
       "fold_scores": [
-        0.2232,
-        0.2188,
-        0.2674,
-        0.2354,
-        0.2366
+        0.2778,
+        0.2673,
+        0.2689,
+        0.291,
+        0.2861
       ],
       "fold_windows": [
         {
-          "n_train": 14855,
-          "n_valid": 3673,
-          "pos_rate": 0.1067,
-          "train_to": "2025-10-09",
-          "valid_from": "2018-04-11",
+          "n_train": 29582,
+          "n_valid": 7254,
+          "pos_rate": 0.1199,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-12",
+          "valid_to": "2025-10-08"
+        },
+        {
+          "n_train": 29572,
+          "n_valid": 7264,
+          "pos_rate": 0.1206,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-06",
+          "valid_to": "2025-10-16"
+        },
+        {
+          "n_train": 29399,
+          "n_valid": 7437,
+          "pos_rate": 0.1166,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-05",
           "valid_to": "2025-10-14"
         },
         {
-          "n_train": 14780,
-          "n_valid": 3748,
-          "pos_rate": 0.103,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-04",
-          "valid_to": "2025-10-09"
+          "n_train": 29327,
+          "n_valid": 7509,
+          "pos_rate": 0.1132,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-10",
+          "valid_to": "2025-10-10"
         },
         {
-          "n_train": 15018,
-          "n_valid": 3510,
-          "pos_rate": 0.1111,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-20",
-          "valid_to": "2025-09-30"
-        },
-        {
-          "n_train": 14819,
-          "n_valid": 3709,
-          "pos_rate": 0.1087,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-06",
-          "valid_to": "2025-09-25"
-        },
-        {
-          "n_train": 14640,
-          "n_valid": 3888,
-          "pos_rate": 0.1044,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-03",
-          "valid_to": "2025-10-08"
+          "n_train": 29464,
+          "n_valid": 7372,
+          "pos_rate": 0.1232,
+          "train_to": "2025-10-16",
+          "valid_from": "2009-11-16",
+          "valid_to": "2025-10-21"
         }
       ],
       "label_spec": {
@@ -158,27 +165,34 @@
         "version": "fixed_return_v1",
         "vol_norm_k": null
       },
-      "mean_pr_auc": 0.2363,
-      "mean_roc_auc": 0.7234,
-      "n_estimators": 200,
-      "n_features": 373,
+      "lr_range": [
+        0.002,
+        0.12
+      ],
+      "mean_pr_auc": 0.2782,
+      "mean_roc_auc": 0.7462,
+      "n_estimators": 500,
+      "n_features": 428,
       "n_splits": 5,
-      "n_trials": 50,
+      "n_trials": 100,
       "objective": "pr_auc",
-      "objective_value": 0.2363,
-      "preset": "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial",
+      "objective_value": 0.2782,
+      "preset": "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial_edinet_mrgw",
       "scheme": "year_cap_date",
-      "std": 0.017,
-      "train_rows": 18528,
-      "train_to": "2025-10-14"
+      "std": 0.0093,
+      "train_rows": 36836,
+      "train_to": "2025-10-21",
+      "trial_mode": "full",
+      "trial_reason": "実験160 の C（2009年〜の行・木500本・100試行・学習率 0.002〜0.12）の探索の値を丸めずに写した（2026-12-19。運用者の選択「7本とも C」「探索はせず実験160 で探した値で学習だけ」。docs/MODEL_ADOPTION_RULES.md §135-2）",
+      "warm_start": false
     },
     "params": {
-      "bagging_temperature": 1.513026468625602,
+      "bagging_temperature": 0.6373275964710909,
       "border_count": 32,
-      "depth": 4,
-      "l2_leaf_reg": 8.155811861816444,
-      "learning_rate": 0.04189477382569902,
-      "random_strength": 0.0647005881033342
+      "depth": 7,
+      "l2_leaf_reg": 18.653430730782127,
+      "learning_rate": 0.03337756335213488,
+      "random_strength": 0.06923653418254881
     }
   },
   "cat_k18": {
@@ -354,55 +368,55 @@
   "lgbm_k15": {
     "_cv": {
       "algo": "lgbm_k15",
-      "base_rate": 0.1068,
-      "features_sig": "7091517f6ec2",
+      "base_rate": 0.1187,
+      "features_sig": "6d8318b06db0",
       "fold_scores": [
-        0.2326,
-        0.2154,
-        0.2743,
-        0.2389,
-        0.234
+        0.2859,
+        0.2524,
+        0.2777,
+        0.272,
+        0.2923
       ],
       "fold_windows": [
         {
-          "n_train": 14855,
-          "n_valid": 3673,
-          "pos_rate": 0.1067,
-          "train_to": "2025-10-09",
-          "valid_from": "2018-04-11",
+          "n_train": 29582,
+          "n_valid": 7254,
+          "pos_rate": 0.1199,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-12",
+          "valid_to": "2025-10-08"
+        },
+        {
+          "n_train": 29572,
+          "n_valid": 7264,
+          "pos_rate": 0.1206,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-06",
+          "valid_to": "2025-10-16"
+        },
+        {
+          "n_train": 29399,
+          "n_valid": 7437,
+          "pos_rate": 0.1166,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-05",
           "valid_to": "2025-10-14"
         },
         {
-          "n_train": 14780,
-          "n_valid": 3748,
-          "pos_rate": 0.103,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-04",
-          "valid_to": "2025-10-09"
+          "n_train": 29327,
+          "n_valid": 7509,
+          "pos_rate": 0.1132,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-10",
+          "valid_to": "2025-10-10"
         },
         {
-          "n_train": 15018,
-          "n_valid": 3510,
-          "pos_rate": 0.1111,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-20",
-          "valid_to": "2025-09-30"
-        },
-        {
-          "n_train": 14819,
-          "n_valid": 3709,
-          "pos_rate": 0.1087,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-06",
-          "valid_to": "2025-09-25"
-        },
-        {
-          "n_train": 14640,
-          "n_valid": 3888,
-          "pos_rate": 0.1044,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-03",
-          "valid_to": "2025-10-08"
+          "n_train": 29464,
+          "n_valid": 7372,
+          "pos_rate": 0.1232,
+          "train_to": "2025-10-16",
+          "valid_from": "2009-11-16",
+          "valid_to": "2025-10-21"
         }
       ],
       "label_spec": {
@@ -419,28 +433,35 @@
         "version": "fixed_return_v1",
         "vol_norm_k": null
       },
-      "mean_pr_auc": 0.239,
-      "mean_roc_auc": 0.7277,
-      "n_estimators": 200,
-      "n_features": 373,
+      "lr_range": [
+        0.002,
+        0.12
+      ],
+      "mean_pr_auc": 0.2761,
+      "mean_roc_auc": 0.7475,
+      "n_estimators": 500,
+      "n_features": 428,
       "n_splits": 5,
-      "n_trials": 50,
+      "n_trials": 100,
       "objective": "pr_auc",
-      "objective_value": 0.239,
-      "preset": "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial",
+      "objective_value": 0.2761,
+      "preset": "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial_edinet_mrgw",
       "scheme": "year_cap_date",
-      "std": 0.0193,
-      "train_rows": 18528,
-      "train_to": "2025-10-14"
+      "std": 0.0137,
+      "train_rows": 36836,
+      "train_to": "2025-10-21",
+      "trial_mode": "full",
+      "trial_reason": "実験160 の C（2009年〜の行・木500本・100試行・学習率 0.002〜0.12）の探索の値を丸めずに写した（2026-12-19。運用者の選択「7本とも C」「探索はせず実験160 で探した値で学習だけ」。docs/MODEL_ADOPTION_RULES.md §135-2）",
+      "warm_start": false
     },
     "params": {
-      "colsample_bytree": 0.5119103058511167,
-      "learning_rate": 0.024168465227143904,
-      "min_child_samples": 126,
-      "num_leaves": 100,
-      "reg_alpha": 0.008199901764561427,
-      "reg_lambda": 2.7782658450511823e-05,
-      "subsample": 0.7386671476839168
+      "colsample_bytree": 0.6192634312365151,
+      "learning_rate": 0.011708830249403062,
+      "min_child_samples": 164,
+      "num_leaves": 84,
+      "reg_alpha": 0.0007239596756204919,
+      "reg_lambda": 0.001055377349467613,
+      "subsample": 0.6833865532816927
     }
   },
   "lgbm_k18": {
@@ -778,55 +799,55 @@
   "xgb": {
     "_cv": {
       "algo": "xgb",
-      "base_rate": 0.1791,
-      "features_sig": "7091517f6ec2",
+      "base_rate": 0.197,
+      "features_sig": "6d8318b06db0",
       "fold_scores": [
-        0.303,
-        0.3117,
-        0.2947,
-        0.3209,
-        0.2863
+        0.3684,
+        0.3682,
+        0.3528,
+        0.3573,
+        0.3506
       ],
       "fold_windows": [
         {
-          "n_train": 14857,
-          "n_valid": 3671,
-          "pos_rate": 0.1893,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-05-09",
-          "valid_to": "2025-10-09"
+          "n_train": 29456,
+          "n_valid": 7380,
+          "pos_rate": 0.1999,
+          "train_to": "2025-10-20",
+          "valid_from": "2009-11-11",
+          "valid_to": "2025-10-21"
         },
         {
-          "n_train": 15028,
-          "n_valid": 3500,
-          "pos_rate": 0.1809,
-          "train_to": "2025-10-09",
-          "valid_from": "2018-04-03",
+          "n_train": 29634,
+          "n_valid": 7202,
+          "pos_rate": 0.2033,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-06",
+          "valid_to": "2025-10-20"
+        },
+        {
+          "n_train": 29490,
+          "n_valid": 7346,
+          "pos_rate": 0.1966,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-09",
           "valid_to": "2025-10-14"
         },
         {
-          "n_train": 14773,
-          "n_valid": 3755,
-          "pos_rate": 0.1739,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-04",
-          "valid_to": "2025-10-02"
+          "n_train": 29307,
+          "n_valid": 7529,
+          "pos_rate": 0.1918,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-12",
+          "valid_to": "2025-10-16"
         },
         {
-          "n_train": 14729,
-          "n_valid": 3799,
-          "pos_rate": 0.1753,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-13",
-          "valid_to": "2025-09-29"
-        },
-        {
-          "n_train": 14725,
-          "n_valid": 3803,
-          "pos_rate": 0.1762,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-06",
-          "valid_to": "2025-10-07"
+          "n_train": 29457,
+          "n_valid": 7379,
+          "pos_rate": 0.1937,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-05",
+          "valid_to": "2025-10-15"
         }
       ],
       "label_spec": {
@@ -843,83 +864,90 @@
         "version": "fixed_return_v1",
         "vol_norm_k": null
       },
-      "mean_pr_auc": 0.3033,
-      "mean_roc_auc": 0.6799,
-      "n_estimators": 200,
-      "n_features": 373,
+      "lr_range": [
+        0.002,
+        0.12
+      ],
+      "mean_pr_auc": 0.3595,
+      "mean_roc_auc": 0.7056,
+      "n_estimators": 500,
+      "n_features": 428,
       "n_splits": 5,
-      "n_trials": 50,
+      "n_trials": 100,
       "objective": "pr_auc",
-      "objective_value": 0.3033,
-      "preset": "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial",
+      "objective_value": 0.3595,
+      "preset": "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial_edinet_mrgw",
       "scheme": "year_cap_date",
-      "std": 0.0122,
-      "train_rows": 18528,
-      "train_to": "2025-10-14"
+      "std": 0.0075,
+      "train_rows": 36836,
+      "train_to": "2025-10-21",
+      "trial_mode": "full",
+      "trial_reason": "実験160 の C（2009年〜の行・木500本・100試行・学習率 0.002〜0.12）の探索の値を丸めずに写した（2026-12-19。運用者の選択「7本とも C」「探索はせず実験160 で探した値で学習だけ」。docs/MODEL_ADOPTION_RULES.md §135-2）",
+      "warm_start": false
     },
     "params": {
-      "colsample_bytree": 0.9661970465324006,
-      "gamma": 0.00014393117668046285,
-      "learning_rate": 0.042912077658913236,
-      "max_depth": 4,
-      "min_child_weight": 0.9038011901678958,
-      "reg_alpha": 3.38658139599465e-07,
-      "reg_lambda": 0.8444123050019826,
-      "subsample": 0.8289895272529552
+      "colsample_bytree": 0.386536080432829,
+      "gamma": 0.13811215455237633,
+      "learning_rate": 0.015049375179301477,
+      "max_depth": 10,
+      "min_child_weight": 3.0017484034003865,
+      "reg_alpha": 9.383050169932899,
+      "reg_lambda": 0.00019770090543534484,
+      "subsample": 0.8603809914210271
     }
   },
   "xgb_k15": {
     "_cv": {
       "algo": "xgb_k15",
-      "base_rate": 0.1068,
-      "features_sig": "7091517f6ec2",
+      "base_rate": 0.1187,
+      "features_sig": "6d8318b06db0",
       "fold_scores": [
-        0.235,
-        0.2085,
-        0.27,
-        0.2452,
-        0.2378
+        0.2861,
+        0.2546,
+        0.277,
+        0.2715,
+        0.2907
       ],
       "fold_windows": [
         {
-          "n_train": 14855,
-          "n_valid": 3673,
-          "pos_rate": 0.1067,
-          "train_to": "2025-10-09",
-          "valid_from": "2018-04-11",
+          "n_train": 29582,
+          "n_valid": 7254,
+          "pos_rate": 0.1199,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-12",
+          "valid_to": "2025-10-08"
+        },
+        {
+          "n_train": 29572,
+          "n_valid": 7264,
+          "pos_rate": 0.1206,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-06",
+          "valid_to": "2025-10-16"
+        },
+        {
+          "n_train": 29399,
+          "n_valid": 7437,
+          "pos_rate": 0.1166,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-05",
           "valid_to": "2025-10-14"
         },
         {
-          "n_train": 14780,
-          "n_valid": 3748,
-          "pos_rate": 0.103,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-04",
-          "valid_to": "2025-10-09"
+          "n_train": 29327,
+          "n_valid": 7509,
+          "pos_rate": 0.1132,
+          "train_to": "2025-10-21",
+          "valid_from": "2009-11-10",
+          "valid_to": "2025-10-10"
         },
         {
-          "n_train": 15018,
-          "n_valid": 3510,
-          "pos_rate": 0.1111,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-20",
-          "valid_to": "2025-09-30"
-        },
-        {
-          "n_train": 14819,
-          "n_valid": 3709,
-          "pos_rate": 0.1087,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-06",
-          "valid_to": "2025-09-25"
-        },
-        {
-          "n_train": 14640,
-          "n_valid": 3888,
-          "pos_rate": 0.1044,
-          "train_to": "2025-10-14",
-          "valid_from": "2018-04-03",
-          "valid_to": "2025-10-08"
+          "n_train": 29464,
+          "n_valid": 7372,
+          "pos_rate": 0.1232,
+          "train_to": "2025-10-16",
+          "valid_from": "2009-11-16",
+          "valid_to": "2025-10-21"
         }
       ],
       "label_spec": {
@@ -936,29 +964,36 @@
         "version": "fixed_return_v1",
         "vol_norm_k": null
       },
-      "mean_pr_auc": 0.2393,
-      "mean_roc_auc": 0.7262,
-      "n_estimators": 200,
-      "n_features": 373,
+      "lr_range": [
+        0.002,
+        0.12
+      ],
+      "mean_pr_auc": 0.276,
+      "mean_roc_auc": 0.7481,
+      "n_estimators": 500,
+      "n_features": 428,
       "n_splits": 5,
-      "n_trials": 50,
+      "n_trials": 100,
       "objective": "pr_auc",
-      "objective_value": 0.2393,
-      "preset": "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial",
+      "objective_value": 0.276,
+      "preset": "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial_edinet_mrgw",
       "scheme": "year_cap_date",
-      "std": 0.0197,
-      "train_rows": 18528,
-      "train_to": "2025-10-14"
+      "std": 0.0126,
+      "train_rows": 36836,
+      "train_to": "2025-10-21",
+      "trial_mode": "full",
+      "trial_reason": "実験160 の C（2009年〜の行・木500本・100試行・学習率 0.002〜0.12）の探索の値を丸めずに写した（2026-12-19。運用者の選択「7本とも C」「探索はせず実験160 で探した値で学習だけ」。docs/MODEL_ADOPTION_RULES.md §135-2）",
+      "warm_start": false
     },
     "params": {
-      "colsample_bytree": 0.9283563517979946,
-      "gamma": 3.034257957149464,
-      "learning_rate": 0.02447442526619886,
-      "max_depth": 5,
-      "min_child_weight": 26.528165376777206,
-      "reg_alpha": 0.0003415876119915203,
-      "reg_lambda": 6.553308151879306,
-      "subsample": 0.571734990322843
+      "colsample_bytree": 0.9217135479108906,
+      "gamma": 0.00034701966051931807,
+      "learning_rate": 0.014172682930647478,
+      "max_depth": 10,
+      "min_child_weight": 49.18423226573359,
+      "reg_alpha": 0.00013029118365211372,
+      "reg_lambda": 0.016352608975471503,
+      "subsample": 0.6672967929061772
     }
   },
   "xgb_k18": {

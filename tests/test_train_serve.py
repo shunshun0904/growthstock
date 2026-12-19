@@ -117,9 +117,22 @@ class Compare(unittest.TestCase):
         # 渡さなければ比べる（既定の挙動は変えない）
         r2 = CTS.compare(live, rebuilt, ["progress_pct"]).set_index("column")
         self.assertEqual(r2.at["progress_pct", "diff"], 1)
-        # 本番の表に progress_pct が入っていること（main が使う）
+        # 本番の表に progress_pct が入っていること（main が使う）。2026-10-02 に順位の母集団を変え、2026-12-19 から 2009年からの
+        # データで作る（research/ext_data.py。母集団に 2016-10 より前の開示も入る）ので、12/18 の分の予測から比べる
         import features as F
-        self.assertEqual(F.REDEFINED.get("progress_pct"), "2026-10-02")
+        self.assertEqual(F.REDEFINED.get("progress_pct"), "2026-12-18")
+        for c in F.EXT_DATA_REDEFINED:
+            self.assertEqual(F.REDEFINED.get(c), "2026-12-18", c)
+            self.assertIn(c, F.columns(F.DEFAULT_PRESET), c)              # 本番の列だけ
+        # 実験160 の確かめ（--verify-base）で、控えを残す400日の中にも data-raw だけの値と違う行があった12列そのもの
+        self.assertEqual(sorted(F.EXT_DATA_REDEFINED), sorted([
+            "progress_pct", "days_since_divrev",
+            "alert_days", "alert_slratio", "alert_shrtoutratio", "alert_longoutratio",
+            "days_since_rev", "rev_up", "rev_pct",
+            "base_length", "base_depth", "prev_nh_ratio"]))
+        # 昔の行だけ違う列（直近の値は同じ）は今までどおり全部の控えと比べる
+        for c in ("vol_20d", "vol_rel_long", "listing_years", "tx_ulcer_14"):
+            self.assertNotIn(c, F.REDEFINED, c)
         # 10/16 夜の調整後終値の付け直しで、分割をならす倍率が変わった BPS・株数の前年同期比は直した日足の予測（10/19）から
         # 比べていたが、株式分割の単位の直し（build_dataset.SPLIT_UNITS。12/19 の週次から）でもう一度変わるので 12/18 から
         for c in ("bps_yoy", "bps_yoy_p1", "shares_yoy", "shares_yoy_p1"):
@@ -149,7 +162,7 @@ class Compare(unittest.TestCase):
         # 分割に関わらない列・ほかの日付の列は変えない
         for c in ("close_vs_high", "vol_20d", "credit_ratio", "tv_rf", "tv_beta", "fund_complete"):
             self.assertNotIn(c, t)
-        self.assertEqual(F.REDEFINED["progress_pct"], "2026-10-02")
+        self.assertEqual(F.REDEFINED["progress_pct"], "2026-12-18")         # 2026-10-02 -> 2009年からのデータ（EXT_DATA_REDEFINED）
         self.assertEqual(F.REDEFINED["nk225_ret_20"], "2026-10-19")
         self.assertEqual(F.REDEFINED["lvs_ratio"], "2026-12-14")
 

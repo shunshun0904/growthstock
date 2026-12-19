@@ -329,11 +329,10 @@ class TestParamsFile(unittest.TestCase):
         # 日曜の「Tune 5-day ranking model」が毎週書き換えるので、値（最初は実験117 の run 41007055654 のログの全桁。
         # 2026-10-30 の試しの週次の探索で書き換わった）は見ない。学習する列（360列＋値動き4列）で探索した、探索空間の中の
         # 木の形であることだけ
+        # 2026-12-19 に本番の列（428列）と木の本数（500本）で探した実験160 の値に替えた（§135-2）。コミットしてあるモデルの
+        # meta.json は次の週次の学習で替わるので、ここでは本番の列（features.DEFAULT_PRESET。train_ltr5.py の既定）と比べる
         rec = ltr5.load_params()
-        with open(os.path.join(ROOT, "research/model/models/ltr5/meta.json")) as fh:
-            meta = json.load(fh)
-        cols_w = meta["features"]
-        self.assertEqual(cols_w, F.columns(meta["preset"]) + list(ltr5.MOVE_COLS))
+        cols_w = F.columns(F.DEFAULT_PRESET) + list(ltr5.MOVE_COLS)
         self.assertIsNone(ltr.params_mismatch(rec, cols_w))
         self.assertIsNotNone(ltr.params_mismatch(rec, list(F.columns(F.DEFAULT_PRESET))))   # 値動きの列なしでは通らない
         self.assertEqual(TL.tuned_params_problems(rec), [])

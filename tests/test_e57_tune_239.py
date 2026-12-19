@@ -46,7 +46,7 @@ class TestArms(unittest.TestCase):
     def test_tuning_matches_weekly(self):
         self.assertEqual(E.N_SPLITS, 5)
         self.assertEqual(E.CV_SCHEME, "year_cap_date")
-        self.assertEqual(tuning.SEARCH_N_ESTIMATORS, 200)
+        # 回したとき（2026-09）の週次は200本・0.01〜0.2。台本は本番の本数を読むので、2026-12-19 からは500本・0.002〜0.12
         self.assertEqual(tuning.lr_range(200), (0.01, 0.2))
         self.assertEqual(E.SEEDS, (42, 7, 123))
 

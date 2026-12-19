@@ -178,7 +178,7 @@ class TestTrainMulti(unittest.TestCase):
         sig = F.signature(cols)
         ok = {"lgbm_k15": {"_cv": {"features_sig": sig, "n_features": 3, "n_estimators": TM.N_ESTIMATORS, "label_spec": __import__("label_specs").for_model("lgbm_k15")}}}
         self.assertEqual(TR.untuned(["lgbm_k15"], ok, cols), {})
-        bad = {"lgbm_k15": {"_cv": {"features_sig": sig, "n_features": 3, "n_estimators": 500}}}
+        bad = {"lgbm_k15": {"_cv": {"features_sig": sig, "n_features": 3, "n_estimators": 200}}}   # 本番（12/19 から 500本）と違う
         self.assertIn("本数", TR.untuned(["lgbm_k15"], bad, cols)["lgbm_k15"])
         self.assertIn("lgbm_k18", TR.untuned(["lgbm_k18"], ok, cols))                # 探索が無い
 

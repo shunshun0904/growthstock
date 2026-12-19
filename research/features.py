@@ -616,6 +616,21 @@ SPLIT_UNITS_REDEFINED = (
 )
 REDEFINED.update({c: "2026-12-18" for c in SPLIT_UNITS_REDEFINED})
 
+#: 学習と予測の特徴量を 2009年からのデータで作るようにした（research/ext_data.py。運用者の選択 2026-12-19「予測も2009年〜で作る」。
+#: docs/MODEL_ADOPTION_RULES.md §135-2）。data-raw（2016-10〜）だけで作った値と、昔の履歴まで見た値が、直近の行でも違う列
+#: （その日より前の開示すべての中の順位、最後の出来事からの日数など、履歴の長さに上限の無い列）。実験160 の確かめ
+#: （e160_lgbm.py --verify-base。2018-04-03 以降の同じ行）で、予測の控えを残す400日の中にも違う行があった12列。ほかに昔の行
+#: だけ違う列が102本あるが（履歴が短かった頃の値）、直近の値は同じなので今までどおり全部の控えと比べる。
+#: 12/18（金）の分の予測（週末に新しいモデルで出す）から 2009年〜の値で控える
+EXT_DATA_REDEFINED = (
+    "progress_pct",
+    "days_since_divrev",
+    "alert_days", "alert_slratio", "alert_shrtoutratio", "alert_longoutratio",
+    "days_since_rev", "rev_up", "rev_pct",
+    "base_length", "base_depth", "prev_nh_ratio",
+)
+REDEFINED.update({c: "2026-12-18" for c in EXT_DATA_REDEFINED})
+
 
 #: プリセットごとに、グループから抜く列。
 #:

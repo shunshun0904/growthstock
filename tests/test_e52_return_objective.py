@@ -47,7 +47,11 @@ class TestTargets(unittest.TestCase):
         self.assertNotIn("objective", p)
         self.assertNotIn("scale_pos_weight", p)
         self.assertEqual(p["random_state"], 7)
-        self.assertEqual(p["n_estimators"], 200)
+        # 本番の記録の本数のまま（本番の列の鍵が無い間は "all" の200本を読んでいた。2026-12-19 から本番の鍵に実験160 の C の
+        # 値（500本）が入ったので、本番の本数 tuning.SEARCH_N_ESTIMATORS になる）
+        import tuning
+        self.assertEqual(p["n_estimators"], E.E27.prod_params("lgbm")["params"]["n_estimators"])
+        self.assertEqual(p["n_estimators"], tuning.SEARCH_N_ESTIMATORS)
         self.assertFalse(any(k.startswith("_") for k in p))
 
 

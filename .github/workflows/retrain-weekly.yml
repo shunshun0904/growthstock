@@ -173,8 +173,55 @@ jobs:
           bash scripts/gh_release_upload.sh data-raw "${files[@]}"
 
       # 学習用。ラベル未確定の行は入れない（--keep-unlabeled を付けない）
+      # 2026-12-19 からは、data-raw だけで作るこの学習データは確かめ（下の Build dataset from 2009）の相手で、学習には使わない
       - name: Build dataset
         run: python3 research/build_dataset.py 2>&1 | tail -20
+
+      # 2026-12-19 から、学習データは 2009年から（実験160 の C の形。docs/MODEL_ADOPTION_RULES.md §135-2。運用者の選択
+      # 「7本とも C」「予測も2009年〜で作る」）。保管した J-Quants の一括（Release jq-archive。下書き・非公開なので、上の
+      # permissions（contents: write）の鍵で読む）のうち、変換（research/jq_archive_convert.py）が読む種別の tar だけを取り出す。
+      # 中身はログに出さない（件数と大きさだけ）。見つからなければ初回とみなさずに止める（GH_DOWNLOAD_REQUIRED=1）
+      - name: Download archive
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_DOWNLOAD_REQUIRED: '1'
+        run: |
+          mapfile -t SLUGS < <(python3 research/jq_archive_convert.py --list-sources)
+          if [ "${#SLUGS[@]}" -eq 0 ]; then echo "取り出す種別が分からない"; exit 1; fi
+          PATS=()
+          for s in "${SLUGS[@]}"; do PATS+=("${s}__*.tar"); done
+          bash scripts/gh_release_download.sh jq-archive research/_data/jq_archive "${PATS[@]}"
+          echo "保管の tar: $(ls research/_data/jq_archive | wc -l)件 / $(du -sh research/_data/jq_archive | cut -f1)（${#SLUGS[@]}種別）"
+
+      # 2009年からの株価（約1,640万行）で学習データを作ると、16GB のランナーではメモリが足りない（実験146 の準備の回が
+      # 「hosted runner lost communication」で落ちた。§120-1）。Run Experiment の archive=convert と同じスワップを足す
+      - name: Add swap
+        run: |
+          free -m
+          f=/mnt/retrain.swap
+          if ! sudo fallocate -l 24G "$f" 2>/dev/null; then
+            f=/retrain.swap
+            sudo fallocate -l 16G "$f"
+          fi
+          sudo chmod 600 "$f"
+          sudo mkswap "$f" > /dev/null
+          sudo swapon "$f"
+          free -m
+          swapon --show
+
+      # 保管の tar を data-raw の形に直し、data-raw の写しに古い年を足した置き場（research/_data_ext/raw。research/_data の外。
+      # 上の Upload refreshed raw data の後なので、data-raw に古い年は上がらない）を作り、そこから学習データを作る。
+      # 確かめ（research/ext_data.py check）: 同じ行の重なり・学習する列・ラベルの定義・古い年の行の数と、2018-04-03 以降を
+      # data-raw だけの学習データと突き合わせて片方だけの行・同じ行のラベルを見る。通れば research/_data/dataset.parquet を
+      # 2009年〜の学習データに置き換える（以降の探索・学習はすべてこれを読む）。通らなければ止める（学習しない）。
+      # 実験160 の実測: 変換 約8分・学習データ作り 約33分
+      - name: Build dataset from 2009
+        timeout-minutes: 90
+        run: |
+          python3 research/ext_data.py convert
+          python3 research/build_dataset.py --data-dir research/_data_ext/raw \
+            --out research/_data_ext/dataset.parquet 2>&1 | tail -20
+          python3 research/ext_data.py check --base research/_data/dataset.parquet --replace
 
       # 毎週探索する。精度を優先する判断（基準モデル（+10%の LightGBM）は LGBMClassifier なので
       # pointwise のみ。LTR は本番で使っていないので探索しない）。
@@ -282,8 +329,10 @@ jobs:
       # ここが丸ごと失敗しても日次予測は動き続ける。
       - name: Train extra models
         # 4モデル × 10窓の out-of-fold ＋ 全期間モデル。実測143秒
+        # 2026-12-19 から 2009年からの行・木500本（実験160 の C）。実験160 の実測で 11窓の out-of-fold が xgb 約18分・cat 約3分
+        # （+15% は xgb_k15 約6分・lgbm_k15・cat_k15 約3分）。全期間モデルを足して +10% の2本で約25分の見込み。30 -> 60分
         if: steps.scope.outputs.only == '' || steps.scope.outputs.models != ''
-        timeout-minutes: 30
+        timeout-minutes: 60
         continue-on-error: true
         env:
           ONLY: ${{ steps.scope.outputs.models }}
@@ -313,7 +362,8 @@ jobs:
             echo "ジョブの上限まで残り $((left / 60))分。探索（上限100分）と学習・上げ・コミットに足りないので探索しない（前の木の形のまま）" | tee -a retrain.log
             exit 0
           fi
-          python3 research/tune_ltr.py 2>&1 | tee -a retrain.log
+          # 日足から20営業日目の終値（R20）を作るので、2009年からの置き場の日足を読む（学習データと同じ置き場）
+          python3 research/tune_ltr.py --data-dir research/_data_ext/raw 2>&1 | tee -a retrain.log
 
       # ランキング学習（research/train_ltr.py。research/model/models/ltr/ に置く）。買いの規則には使わず、画面と実運用の追跡に
       # 「両方使う形」（今の規則 かつ その日の中でランキング学習が上半分）を参考に並べるためのもの（運用者の選択「まず並べて見る」
@@ -322,9 +372,10 @@ jobs:
       # 学習を出さないだけ）
       - name: Train ranking model
         if: steps.scope.outputs.ltr == 'yes'
-        timeout-minutes: 30
+        # 2026-12-19 から 2009年からの行・木500本（実験160 の C。11〜12窓の out-of-fold が約6〜7分）と、2009年からの日足の読み込み。30 -> 45分
+        timeout-minutes: 45
         continue-on-error: true
-        run: python3 research/train_ltr.py 2>&1 | tee -a retrain.log
+        run: python3 research/train_ltr.py --data-dir research/_data_ext/raw 2>&1 | tee -a retrain.log
 
       # 直近5営業日の組のランキング学習（research/ltr5.py。実験117 の W5）の木の形の探索（research/tune_ltr5.py。実験117 と同じ:
       # run_tuning.py と同じ打ち切り・判断日を暦月の塊にした5分割（前後4営業日を訓練から外す）・種0・50試行・木200本固定・目的は
@@ -345,7 +396,8 @@ jobs:
             echo "ジョブの上限まで残り $((left / 60))分。探索（上限160分）と学習・上げ・コミットに足りないので探索しない（前の木の形のまま）" | tee -a retrain.log
             exit 0
           fi
-          python3 research/tune_ltr5.py 2>&1 | tee -a retrain.log
+          # 組の値動きの列と R20 を日足から作るので、2009年からの置き場の日足を読む（学習データと同じ置き場）
+          python3 research/tune_ltr5.py --data-dir research/_data_ext/raw 2>&1 | tee -a retrain.log
 
       # 直近5営業日の組のランキング学習（research/train_ltr5.py。research/model/models/ltr5/ に置く）。買いの規則には使わず、
       # 予測タブとスプレッドシートに「直近5営業日の中の順位」と3条件・4条件の印を並べるためのもの（§82-6）。木の形は
@@ -353,9 +405,10 @@ jobs:
       # だけ）
       - name: Train 5-day ranking model
         if: steps.scope.outputs.ltr5 == 'yes'
-        timeout-minutes: 30
+        # 2026-12-19 から 2009年からの行・木500本（実験160 の C。11〜12窓の out-of-fold が約6〜7分）と、2009年からの日足の読み込み。30 -> 45分
+        timeout-minutes: 45
         continue-on-error: true
-        run: python3 research/train_ltr5.py 2>&1 | tee -a retrain.log
+        run: python3 research/train_ltr5.py --data-dir research/_data_ext/raw 2>&1 | tee -a retrain.log
 
       # 1モデルの失敗で他を止めない作りにしたぶん、静かに欠けたまま
       # 運用が続くおそれがある。どれがいつ学習されたのかを毎週要約に出す

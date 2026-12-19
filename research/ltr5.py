@@ -436,17 +436,15 @@ def oof_scores(pool: pd.DataFrame, cols_w: Sequence[str], params: Dict, seed: in
                n_grades: int = N_GRADES) -> pd.DataFrame:
     """
     組の各行を「その判断日より前のデータだけで学習したモデル」で採点する（実験117 の oof_shift のずらし0と同じ窓: 36ヶ月 /
-    6ヶ月 / 6ヶ月、エンバーゴ = ラベル確定に要る営業日数。判断日で分ける）。学習・採点するのは trainable の行。段階は n_grades 分位。
+    6ヶ月 / 6ヶ月、エンバーゴ = ラベル確定に要る営業日数。判断日で分ける。起点はほかのモデルと同じ train_production.oof_folds の
+    2018-04-03。各窓の学習は窓の訓練の終わりまでのすべての行）。学習・採点するのは trainable の行。段階は n_grades 分位。
     """
-    import build_dataset as B
-    import walkforward as WF
-    from train_production import OOF_MIN_TRAIN_MONTHS, OOF_STEP_MONTHS, OOF_TEST_MONTHS
+    from train_production import oof_folds
 
     ok = trainable(pool)
     p = pool[ok].reset_index(drop=True)
     d = pd.to_datetime(p["Date"])
-    folds = WF.make_folds(d, min_train_months=OOF_MIN_TRAIN_MONTHS, test_months=OOF_TEST_MONTHS,
-                          step_months=OOF_STEP_MONTHS, embargo_days=B.RISE_HORIZON)
+    folds = oof_folds(d)
     parts = []
     for f in folds:
         tr = p[d <= pd.Timestamp(f.train_end)]

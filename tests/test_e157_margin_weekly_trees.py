@@ -69,7 +69,7 @@ class TestSetup(unittest.TestCase):
             X.model_params("xgb", old)
         self.assertIn("12/19 の週次", str(cm.exception))
         with self.assertRaises(SystemExit):
-            X.model_params("cat", store_for(X.columns("off"), "cat", n_estimators=500))
+            X.model_params("cat", store_for(X.columns("off"), "cat", n_estimators=200))   # 本番（12/19 から 500本）と違う本数
         with self.assertRaises(SystemExit):
             X.model_params("cat", store_for(X.columns("off"), "cat", label=False))
         with self.assertRaises(SystemExit):

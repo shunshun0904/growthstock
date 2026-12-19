@@ -187,16 +187,14 @@ def trainable(ds: pd.DataFrame) -> pd.Series:
 def oof_scores(ds: pd.DataFrame, cols: Sequence[str], params: Dict, seed: int = SEED) -> pd.DataFrame:
     """
     各行を「その行より前のデータだけで学習したモデル」で採点する。窓は train_production.oof_scores と同じ
-    （36ヶ月 / 6ヶ月 / 6ヶ月、エンバーゴ = ラベル確定に要る営業日数。実験114 のずらし0と同じ窓）。
+    （train_production.oof_folds: 2018-04-03 起点で 36ヶ月 / 6ヶ月 / 6ヶ月、エンバーゴ = ラベル確定に要る営業日数。実験114 の
+    ずらし0と同じ窓。各窓の学習は窓の訓練の終わりまでのすべての行）。
     学習・採点するのはラベルと R20 がある行。画面の百分位（pctHistorical）の基準と、実験114 との突き合わせに使う。
     """
-    import build_dataset as B
-    import walkforward as WF
-    from train_production import OOF_MIN_TRAIN_MONTHS, OOF_STEP_MONTHS, OOF_TEST_MONTHS
+    from train_production import oof_folds
 
     d = pd.to_datetime(ds["Date"])
-    folds = WF.make_folds(d, min_train_months=OOF_MIN_TRAIN_MONTHS, test_months=OOF_TEST_MONTHS,
-                          step_months=OOF_STEP_MONTHS, embargo_days=B.RISE_HORIZON)
+    folds = oof_folds(d)
     ok = trainable(ds)
     parts = []
     for f in folds:

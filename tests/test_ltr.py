@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.join(ROOT, "research", "exp"))
 import features as F  # noqa: E402
 import ltr  # noqa: E402
 import models as M  # noqa: E402
+import tune_budget as TB  # noqa: E402
 import tuning  # noqa: E402
 import e52_return_objective as E52  # noqa: E402
 import e114_ltr_retest as E  # noqa: E402
@@ -55,7 +56,8 @@ def tuned_params_problems(rec: dict) -> list:
     bad += [f"{k} = {p.get(k)!r} が {lo}〜{hi} の外" for k, (lo, hi) in space.items()
             if not isinstance(p.get(k), (int, float)) or not lo <= p[k] <= hi]
     bad += [f"{k} = {p.get(k)!r} が整数でない" for k in ("num_leaves", "min_child_samples") if not isinstance(p.get(k), int)]
-    if (cv.get("n_trials"), cv.get("n_splits")) != (ltr.TUNE_TRIALS, ltr.TUNE_SPLITS):
+    # 試行は週次の決め方（research/tune_budget.py）: 初回・列が変わった週は 100、ほかは前回の最良から 25
+    if cv.get("n_trials") not in (TB.FULL_TRIALS, TB.WARM_TRIALS) or cv.get("n_splits") != ltr.TUNE_SPLITS:
         bad.append(f"試行・分割 {cv.get('n_trials')} / {cv.get('n_splits')}")
     if not 0 < cv.get("ndcg", 0) < 1:
         bad.append(f"NDCG@5 {cv.get('ndcg')!r}")
@@ -112,7 +114,9 @@ class TestFit(unittest.TestCase):
         np.testing.assert_array_equal(ltr.predict(m2, te[FEATS].to_numpy(dtype=float)), mine)
 
     def test_oof_same_as_experiment_shift0(self):
-        df = synth()
+        # 本番の学習データ（data-raw だけ）の最初の日は 2018-04-03。窓の起点（train_production.OOF_FROM）と同じ日から始まる表なら、
+        # 実験114 のずらし0（データの最初の日が起点）と同じ窓になる
+        df = synth(start="2018-04-03")
         with tempfile.TemporaryDirectory() as tmp:
             theirs = E.oof_arm(df, FEATS, "L", SMALL, 0, (ltr.SEED,), out_dir=tmp)
         mine = ltr.oof_scores(df, FEATS, SMALL)
@@ -141,21 +145,21 @@ class TestParams(unittest.TestCase):
         self.assertIsNotNone(ltr.params_mismatch({}, cols))
 
     def test_committed_params_file(self):
-        # 日曜の「Tune ranking model」が毎週書き換えるので、値（最初は実験114 の結果）は見ない。学習する列で探索した、
-        # 探索空間の中の木の形であることだけ
+        # 週次の「Tune ranking model」が書き換えるので、値（最初は実験114 の結果）は見ない。学習する列（本番の列
+        # features.DEFAULT_PRESET。train_ltr.py の既定）で探索した、探索空間の中の木の形であることだけ。
+        # 2026-12-19 に本番の列（428列）と木の本数（500本）で探した実験160 の値に替えた（§135-2）。コミットしてあるモデルの
+        # meta.json は次の週次の学習で替わるので、ここでは本番の列と比べる
         rec = ltr.load_params()
-        with open(os.path.join(ROOT, "research/model/models/ltr/meta.json")) as fh:
-            meta = json.load(fh)
-        cols = meta["features"]
-        self.assertEqual(cols, F.columns(meta["preset"]))
+        cols = F.columns(F.DEFAULT_PRESET)
         self.assertIsNone(ltr.params_mismatch(rec, cols))
         self.assertEqual(tuned_params_problems(rec), [])
 
     def test_tuned_params_problems(self):
         rec = {"_source": "s", "_features_sig": "x", "_n_features": 4, "_cutoff": "2025-09-01",
-               "_cv": {"n_trials": 50, "n_splits": 5, "ndcg": 0.58},
-               "params": {**SMALL, "n_estimators": 200, "n_jobs": -1}}
+               "_cv": {"n_trials": 100, "n_splits": 5, "ndcg": 0.58},
+               "params": {**SMALL, "n_estimators": tuning.SEARCH_N_ESTIMATORS, "n_jobs": -1}}
         self.assertEqual(tuned_params_problems(rec), [])
+        self.assertEqual(tuned_params_problems({**rec, "_cv": {**rec["_cv"], "n_trials": 25}}), [])
         for bad in ({"num_leaves": 128}, {"learning_rate": 0.5}, {"n_estimators": 300}, {"min_child_samples": 10.5}):
             self.assertEqual(len(tuned_params_problems({**rec, "params": {**rec["params"], **bad}})), 1, bad)
         self.assertEqual(len(tuned_params_problems({**rec, "_cv": {**rec["_cv"], "n_trials": 3}})), 1)

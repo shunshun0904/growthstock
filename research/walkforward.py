@@ -110,15 +110,18 @@ class Fold:
 
 
 def make_folds(dates: pd.Series, *, min_train_months: int, test_months: int,
-               step_months: int, embargo_days: int) -> List[Fold]:
+               step_months: int, embargo_days: int, start=None) -> List[Fold]:
     """
     訓練窓を伸ばしながら（expanding window）テスト窓を前に進める。
 
     金融データは履歴が限られるので、古い期間を捨てる rolling ではなく
     全履歴を使う expanding にする。テスト窓は重ねない
     （重ねるとフォールド間が相関し、一致して見えるだけになる）。
+
+    start を渡すと、窓の起点（最初の訓練の始まり）をデータの最初の日ではなくその日にする（本番の out-of-fold。
+    学習データを 2009年からにしたあとも窓を 2018-04-03 起点の今までの窓と同じにする。train_production.oof_folds）。
     """
-    d0 = pd.Timestamp(dates.min())
+    d0 = pd.Timestamp(dates.min()) if start is None else pd.Timestamp(start)
     dmax = pd.Timestamp(dates.max())
     embargo = pd.Timedelta(days=int(round(embargo_days * TRADING_TO_CALENDAR)))
 

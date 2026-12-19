@@ -58,7 +58,8 @@ jobs:
       github.event_name != 'workflow_run' ||
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # 2026-12-19 から、特徴量を 2009年からのデータで作る（下の Build prediction dataset。変換 約8分・作り 約35分の見込み）。45 -> 120分
+    timeout-minutes: 120
     steps:
       # 公開ブランチ（＝既定ブランチ）に対して回す。
       # 成果物をここに積まないと GitHub Pages の画面が更新されない。
@@ -132,13 +133,52 @@ jobs:
         if: steps.gate.outputs.run != 'false'
         run: python3 research/check_freshness.py --max-age 1
 
+      # 2026-12-19 から、学習も予測も特徴量を 2009年からのデータで作る（実験160 の C の形。運用者の選択「予測も2009年〜で作る」。
+      # docs/MODEL_ADOPTION_RULES.md §135-2）。data-raw（2016-10〜）だけで作ると、履歴の長さで値が変わる列（進捗率の順位・
+      # 増配からの日数・注意喚起からの日数など）が、2009年からのデータで学習したモデルの値とずれるため。保管した J-Quants の
+      # 一括（Release jq-archive。下書き・非公開なので、上の permissions（contents: write）の鍵で読む）のうち、変換が読む種別の
+      # tar だけを取り出す。中身はログに出さない（件数と大きさだけ）。見つからなければ止める（GH_DOWNLOAD_REQUIRED=1）
+      - name: Download archive
+        if: steps.gate.outputs.run != 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_DOWNLOAD_REQUIRED: '1'
+        run: |
+          mapfile -t SLUGS < <(python3 research/jq_archive_convert.py --list-sources)
+          if [ "${#SLUGS[@]}" -eq 0 ]; then echo "取り出す種別が分からない"; exit 1; fi
+          PATS=()
+          for s in "${SLUGS[@]}"; do PATS+=("${s}__*.tar"); done
+          bash scripts/gh_release_download.sh jq-archive research/_data/jq_archive "${PATS[@]}"
+          echo "保管の tar: $(ls research/_data/jq_archive | wc -l)件 / $(du -sh research/_data/jq_archive | cut -f1)（${#SLUGS[@]}種別）"
+
+      # 2009年からの株価で特徴量を作ると 16GB のランナーではメモリが足りない（§120-1）。Retrain Weekly と同じスワップを足す
+      - name: Add swap
+        if: steps.gate.outputs.run != 'false'
+        run: |
+          free -m
+          f=/mnt/predict.swap
+          if ! sudo fallocate -l 24G "$f" 2>/dev/null; then
+            f=/predict.swap
+            sudo fallocate -l 16G "$f"
+          fi
+          sudo chmod 600 "$f"
+          sudo mkswap "$f" > /dev/null
+          sudo swapon "$f"
+          free -m
+          swapon --show
+
       # 予測したい行（今日のブレイク）はラベルがまだ確定していないので、
       # --keep-unlabeled を付けて残す。学習には絶対に使わないデータセット
+      # 保管の tar を data-raw の形に直して data-raw の写しに古い年を足した置き場（research/_data_ext/raw。research/_data の外なので
+      # data-raw には上がらない）を作り（重なる期間の突き合わせが許せる範囲を外れたら止める。research/ext_data.py convert）、
+      # そこから作る。書き出す先は今までと同じ research/_data/dataset_predict.parquet（予測と学習と予測の一致チェックが読む）
       - name: Build prediction dataset
         id: build
         if: steps.gate.outputs.run != 'false'
+        timeout-minutes: 80
         run: |
-          python3 research/build_dataset.py --keep-unlabeled \
+          python3 research/ext_data.py convert
+          python3 research/build_dataset.py --keep-unlabeled --data-dir research/_data_ext/raw \
             --out research/_data/dataset_predict.parquet 2>&1 | tail -25
 
       - name: Score today's candidates

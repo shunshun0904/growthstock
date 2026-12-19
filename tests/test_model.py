@@ -1117,8 +1117,9 @@ class TestYearStratifiedFolds(unittest.TestCase):
         best = tune(self._df(), ["a"], n_trials=2, n_splits=5, scheme="year",
                     verbose=False)
         self.assertEqual(best["n_estimators"], SEARCH_N_ESTIMATORS)
-        # 2026-09-25 に500本を検討し、全モデル200本のままにした（tests/test_tree_count.py）
-        self.assertEqual(SEARCH_N_ESTIMATORS, 200)
+        # 2026-09-25 に500本を検討し、全モデル200本のままにした。2026-12-19 から全モデル500本（実験160 の C。
+        # tests/test_tree_count.py）
+        self.assertEqual(SEARCH_N_ESTIMATORS, 500)
 
     def test_unknown_scheme_stops(self):
         from tuning import tune

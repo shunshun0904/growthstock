@@ -7,6 +7,8 @@ __pycache__/
 *.pyc
 .env
 research/_data/
+# 2009年からのデータの置き場（保管の一括を直して data-raw の写しに古い年を足したもの。research/ext_data.py）
+research/_data_ext/
 # 分足（research/minute_bars.py）の手元の置き場と実行の集計。本番は非公開リポジトリの Release（docs/MINUTE_BARS.md）
 research/_minute/
 minute_summary.json

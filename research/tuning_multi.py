@@ -18,7 +18,8 @@ lgbm と条件を完全に揃える
               year_cap_date。前進分割 walkforward は候補で実験73 で検証中。tuning.cv_folds で作る）
   目的関数    分割平均の PR-AUC
   試行数      50
-  木の本数    200 で固定（lgbm の SEARCH_N_ESTIMATORS と同じ。N_ESTIMATORS の注記）
+  木の本数    500 で固定（lgbm の SEARCH_N_ESTIMATORS と同じ。N_ESTIMATORS の注記。2026-12-19 までは 200）
+  学習率      本数で決まる範囲（tuning.lr_range。500本は 0.002〜0.12、200本は 0.01〜0.2。lr_bounds）
               early stopping で決めると検証窓のばらつきが本数に乗り、
               試行ごとに「別の大きさのモデル」を比べることになる
   探索期間    ホールドアウト（直近12ヶ月）より手前だけ
@@ -117,7 +118,8 @@ ORDINAL_KEEP = ("cap_band",)
 #:
 #: 変えたときに前の本数で探索した結果を使い回さない作りになっている
 #: （e15_tune_all.why_retune・study_name・train_multi.untuned が本数を見る）。
-N_ESTIMATORS = tuning.SEARCH_N_ESTIMATORS      # 200
+#: 2026-12-19 から 500（全モデル。tuning.SEARCH_N_ESTIMATORS の注記。実験160 の C の形。§135-2）。
+N_ESTIMATORS = tuning.SEARCH_N_ESTIMATORS      # 500
 SEED = 0
 ALGOS = ("lgbm", "xgb", "cat", "logit", "mlp")
 #: 木の本数が結果を変えるモデル。探索の記録と study 名で本数を突き合わせる
@@ -172,9 +174,17 @@ def is_tree(algo: str) -> bool:
 # アルゴリズムごとの探索空間
 # --------------------------------------------------------------------------- #
 
+def lr_bounds() -> Tuple[float, float]:
+    """
+    木のモデル（lgbm / xgb / cat）の学習率の探索範囲。木の本数（N_ESTIMATORS。呼んだ時点の値）に合わせる（tuning.lr_range）。
+    200本は前と同じ 0.01〜0.2、500本は 0.002〜0.12（2026-12-19 から。実験160 の C と同じ範囲。§135-2）。
+    """
+    return tuning.lr_range(N_ESTIMATORS)
+
+
 def _space_lgbm(trial) -> Dict:
     return {
-        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
+        "learning_rate": trial.suggest_float("learning_rate", *lr_bounds(), log=True),
         "num_leaves": trial.suggest_int("num_leaves", 7, 127, log=True),
         "min_child_samples": trial.suggest_int("min_child_samples", 10, 300,
                                                log=True),
@@ -187,7 +197,7 @@ def _space_lgbm(trial) -> Dict:
 
 def _space_xgb(trial) -> Dict:
     return {
-        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
+        "learning_rate": trial.suggest_float("learning_rate", *lr_bounds(), log=True),
         # depth-wise なので葉数ではなく深さ。6 を中心に振る
         "max_depth": trial.suggest_int("max_depth", 3, 10),
         "min_child_weight": trial.suggest_float("min_child_weight", 0.5, 50.0,
@@ -202,7 +212,7 @@ def _space_xgb(trial) -> Dict:
 
 def _space_cat(trial) -> Dict:
     return {
-        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
+        "learning_rate": trial.suggest_float("learning_rate", *lr_bounds(), log=True),
         # CatBoost は深さを 6〜8 に取るのが定石。16 まで許すと学習が極端に遅い
         "depth": trial.suggest_int("depth", 4, 8),
         "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 0.5, 30.0, log=True),
