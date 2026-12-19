@@ -78,9 +78,9 @@ def model(name, cache):
 
 
 class 決めた条件(unittest.TestCase):
-    def test_7本と腕と探索の条件(self):
-        self.assertEqual(E.MODELS, ("xgb", "cat", "lgbm_k15", "xgb_k15", "cat_k15", "ltr", "ltr5"))
-        self.assertNotIn("lgbm", E.MODELS)                                    # +10% の lgbm は実験152 で済み
+    def test_8本と腕と探索の条件(self):
+        self.assertEqual(E.MODELS, ("xgb", "cat", "lgbm_k15", "xgb_k15", "cat_k15", "ltr", "ltr5", "lgbm"))
+        self.assertEqual(E.BASE, ("lgbm",))                                   # +10% の lgbm は運用者の依頼（12/19）で足した
         self.assertEqual(E.ARMS, ("A", "C"))
         self.assertEqual(E.FROM_START, {"A": False, "C": True})
         self.assertEqual(E.TREES, {"A": 200, "C": 500})
@@ -112,8 +112,10 @@ class 決めた条件(unittest.TestCase):
             E.configure("ltr5")
             self.assertNotEqual(a, E.CACHE)
             self.assertTrue(E.CACHE.endswith(os.path.join("oof", "e160_ltr5")))
+            E.configure("lgbm")
+            self.assertTrue(E.CACHE.endswith(os.path.join("oof", "e160_lgbm")))
             with self.assertRaises(SystemExit):
-                E.configure("lgbm")
+                E.configure("logit")
         finally:
             E.MODEL, E.TAG, E.CACHE, E.EXT_RAW = keep
 
@@ -327,6 +329,38 @@ class 腕の探索(unittest.TestCase):
             self.assertEqual(rec["_trials"], 3)                               # 続きから2試行足してそろう
             self.assertEqual(rec["_cv"]["n_estimators"], 500)
 
+    def test_lgbm_本番と同じtuning_tuneで_Cは500本_Aは本番の範囲(self):
+        with model("lgbm", self.dir):
+            rec = E.tune_arm("C", self.df, ["x1", "x2"], self.stamp, time.time() + 3600)
+            self.assertEqual(rec["_cv"]["n_estimators"], 500)
+            self.assertEqual(rec["_cv"]["objective"], "pr_auc")
+            self.assertEqual(rec["_cv"]["lr_range"], [0.002, 0.12])
+            self.assertEqual(rec["params"]["n_estimators"], 500)
+            self.assertTrue(0.002 <= rec["params"]["learning_rate"] <= 0.12)
+            self.assertEqual(rec["_trials"], 3)
+            self.assertTrue(os.path.exists(os.path.join(self.dir, "study_C.db")))   # この台本の記録
+            a = E.tune_arm("A", self.df, ["x1", "x2"], self.stamp, time.time() + 3600)
+            self.assertEqual(a["params"]["n_estimators"], 200)
+            self.assertEqual(a["_cv"]["lr_range"], [0.01, 0.2])                    # 本番の範囲（200本）
+            self.assertTrue(0.01 <= a["params"]["learning_rate"] <= 0.2)
+            again = E.tune_arm("C", self.df, ["x1", "x2"], self.stamp, time.time() - 1)
+            self.assertEqual(again["params"], rec["params"])                    # 上限を過ぎていても保存済みは読む
+
+    def test_lgbm_上限で止めた探索は保存せず_次の回で続きからそろう(self):
+        with model("lgbm", self.dir):
+            key = E.tune_key("C", self.stamp)
+            db, name = os.path.join(self.dir, "study_C.db"), f"{E.TAG}_C_{E.E146.sha(key)}"
+            holder = {}
+            sub = E.tune_rows("lgbm", self.df, "C", T(self.stamp["cutoff"]), self.stamp["a_start"])
+            with E.guarded_study(time.time() - 1, holder, db=db, name=name, target=3):   # 上限を過ぎている: 1試行で止まる
+                E.tuning.tune(sub, ["x1", "x2"], n_trials=3, n_splits=5, embargo_days=E.T.EMBARGO_DAYS,
+                              scheme=E.tuning.PRODUCTION_CV, n_estimators=500, lr_bounds=(0.002, 0.12), verbose=False)
+            self.assertEqual(E.trials_done(db, name), 1)
+            self.assertFalse(os.path.exists(os.path.join(self.dir, "params_C.json")))
+            rec = E.tune_arm("C", self.df, ["x1", "x2"], self.stamp, time.time() + 3600)
+            self.assertEqual(rec["_trials"], 3)                               # 続きから2試行足してそろう
+            self.assertEqual(rec["params"]["n_estimators"], 500)
+
     def test_ltr_Cの記録は500本(self):
         with model("ltr", self.dir):
             rec = E.tune_arm("C", self.df, ["x1", "x2"], self.stamp, time.time() + 3600)
@@ -427,7 +461,7 @@ class 準備と入口(unittest.TestCase):
 
     def test_知らないモデルは止める(self):
         with self.assertRaises(SystemExit):
-            E.main(["--model", "lgbm", "--dry"])
+            E.main(["--model", "logit", "--dry"])
 
 
 if __name__ == "__main__":

@@ -11,6 +11,9 @@
 モデル（1回の Run Experiment で1本。actions/cache の置き場と順番待ちは実験のファイル名ごとなので、モデルごとの入口のファイル
 e160_xgb.py・e160_cat.py・e160_lgbm_k15.py・e160_xgb_k15.py・e160_cat_k15.py・e160_ltr.py・e160_ltr5.py から回す。並べて回せる）
   +10% の xgb・cat、+15% の lgbm_k15・xgb_k15・cat_k15、日次の ltr、直近5営業日の組の ltr5（本番と同じ学習器・ラベル・列）
+  +10% の lgbm（e160_lgbm.py）は運用者の依頼（2026-12-19「含んでいると思ってました。これだけ実験しない理由もないので、こちらも
+  追加でお願いします。」）で後から足した（実験152 は420列だった）。探索は本番の週次と同じ tuning.tune（ほかの分類の tuning_multi.tune
+  ではない）で、記録はこの台本の SQLite に残す
 腕（同じ表・同じ428列・同じテストの窓。学習に使う行の始まりと探索の条件だけが違う。どちらもこの実験の中で探索する）
   A  本番の形: 2018-04-03 からの行・木200本・100試行・学習率は本番の範囲（0.01〜0.2）。週次の探索の初回（100試行）と同じ作り
   C  2009年からの行・木500本・100試行・学習率 0.002〜0.12（実験152 の C と同じ）
@@ -70,7 +73,9 @@ BASE_PRESET = "all_plus_prog_listing_vol_book_shape_dd_recent_tx_financial_edine
 A_START_EXPECTED = E146.A_START_EXPECTED
 CLASSIFIERS = ("xgb", "cat", "lgbm_k15", "xgb_k15", "cat_k15")
 RANKERS = E146.RANKERS
-MODELS = CLASSIFIERS + RANKERS
+#: +10% の lgbm（基準モデル）。本番の探索は tuning.tune（run_tuning.py）なので、ほかの分類と別の道で探索する
+BASE = ("lgbm",)
+MODELS = CLASSIFIERS + RANKERS + BASE
 ARMS = ("A", "C")
 #: True = 表の最初の行（2009年〜）から学ぶ。False = A の始まり（2018-04-03）から
 FROM_START = {"A": False, "C": True}
@@ -479,6 +484,26 @@ def tune_arm(arm: str, frame: pd.DataFrame, cols: list, stamp: dict, deadline: f
         done = trials_done(db, name)
         rec = {"params": {**rec["params"], "n_estimators": int(TREES[arm])},   # ltr.tune の best は本数を 200 で書く
                "_cv": rec["_cv"]}
+    elif MODEL in BASE:
+        # +10% の lgbm: 本番の週次と同じ tuning.tune（5分割 year_cap_date・PR-AUC）。木の本数と学習率の範囲は引数で渡せるので
+        # 差し替えない（A は本番の範囲 = lr_range(200)）。記録はこの台本の SQLite に残して、回をまたいで続きから
+        db, name = cpath(f"study_{arm}.db"), f"{TAG}_{arm}_{E146.sha(key)}"
+        dropped = clean_study(db, name)
+        if dropped:
+            log(f"  [{arm}] 記録から終わっていない試行を {dropped}件外した（終わった試行だけで続ける）")
+        before = trials_done(db, name)
+        sub = tune_rows(MODEL, frame, arm, cutoff, a_start)
+        log(f"  [{arm}] 探索（tuning.tune・木 {TREES[arm]}本・{TRIALS[arm]}試行・学習率 {lr_txt}・{len(sub):,}件・"
+            f"{pd.to_datetime(sub['Date']).min().date()}〜{pd.to_datetime(sub['Date']).max().date()}・正例率 "
+            f"{sub['label'].mean() * 100:.1f}%・済み {before}試行）")
+        with guarded_study(deadline, holder, db=db, name=name, target=TRIALS[arm]):
+            best = tuning.tune(sub, cols, n_trials=TRIALS[arm], n_splits=5, embargo_days=T.EMBARGO_DAYS,
+                               scheme=tuning.PRODUCTION_CV, model="classifier", n_estimators=int(TREES[arm]),
+                               lr_bounds=LR[arm], verbose=False)
+        done = trials_done(db, name)
+        if int(best.get("n_estimators", -1)) != int(TREES[arm]):
+            raise SystemExit(f"{arm}: 探索の木の本数 {best.get('n_estimators')} が {TREES[arm]} でない")
+        rec = {"params": tuning.params_for("x", store={"x": best}), "_cv": dict(tuning.LAST_CV)}
     else:
         TM.STUDY_DB = cpath(f"optuna_{arm}.db")
         sub = tune_rows(MODEL, frame, arm, cutoff, a_start)
