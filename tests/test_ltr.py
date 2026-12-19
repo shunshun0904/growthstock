@@ -330,7 +330,7 @@ class TestTrainScript(unittest.TestCase):
     def test_weekly_trial_budget(self):
         """
         回数を渡さない週次の探索（tune_budget。運用者の依頼 2026-12-14）: 前の記録が無ければ 100試行（ここでは 2 に縮める）、
-        同じ列の次の週は前回の最良を1試行目に測って 30試行（ここでは 2）、TUNE_FULL=1 なら 100試行。記録に回数と理由が残る。
+        同じ列の次の週は前回の最良を1試行目に測って 25試行（ここでは 2）、TUNE_FULL=1 なら 100試行。記録に回数と理由が残る。
         """
         import tune_budget as TB
         import tune_ltr

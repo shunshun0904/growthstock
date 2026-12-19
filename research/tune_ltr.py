@@ -73,7 +73,7 @@ def warm_line(cv: dict) -> str:
 def plan_for(prev: Optional[dict], cols) -> "TB.Plan":
     """
     その週の試行回数と、1試行目に測る前回の最良（tune_budget）。前回の記録（ltr_params.json）と比べて、列・目的
-    （NDCG と利得の段階）・木の本数・分割が同じで、前回の最良が今の探索の範囲の中なら 30試行、違えば 100試行。
+    （NDCG と利得の段階）・木の本数・分割が同じで、前回の最良が今の探索の範囲の中なら 25試行、違えば 100試行。
     """
     prev = prev or {}
     cv = prev.get("_cv", {}) or {}

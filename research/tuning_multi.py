@@ -447,7 +447,7 @@ def tune(algo: str, df: pd.DataFrame, cols: List[str], *, n_trials: int = 50,
     試すときは scheme で渡す）。どの方式も日付単位で切る。同じ日の銘柄は
     地合いを共有するので、行単位で切ると同じ日が訓練と検証に分かれ、検証が楽になる。
 
-    warm（前回の最良。tune_budget.plan）を渡すと、新しい study の1試行目にそれを測ってから残りを探す（週次の 30試行の週）。
+    warm（前回の最良。tune_budget.plan）を渡すと、新しい study の1試行目にそれを測ってから残りを探す（週次の 25試行の週）。
     同じ週のやり直しで完了済みの試行を引き継ぐときは入れ直さない（1回目の実行で入れてある）。
     """
     import optuna

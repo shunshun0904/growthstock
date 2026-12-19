@@ -578,7 +578,7 @@ class TestAttach(unittest.TestCase):
 
 
 class TestWeeklyTrialBudget(unittest.TestCase):
-    """回数を渡さない週次の探索（tune_budget。運用者の依頼 2026-12-14）: 初回は 100試行、同じ列の次の週は前回の最良から 30試行。"""
+    """回数を渡さない週次の探索（tune_budget。運用者の依頼 2026-12-14）: 初回は 100試行、同じ列の次の週は前回の最良から 25試行。"""
 
     def test_full_then_warm(self):
         import tune_budget as TB

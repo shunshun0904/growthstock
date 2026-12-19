@@ -51,7 +51,7 @@ def record(rec: dict, cols_w, cutoff: str, env=None) -> dict:
 def plan_for(prev, cols_w) -> "TB.Plan":
     """
     その週の試行回数と、1試行目に測る前回の最良（tune_budget）。前回の記録（ltr5_params.json）と比べて、列（値動きの
-    列を含む）・目的（NDCG と利得の段階）・段階の数・木の本数・分割が同じで、前回の最良が今の探索の範囲の中なら 30試行、
+    列を含む）・目的（NDCG と利得の段階）・段階の数・木の本数・分割が同じで、前回の最良が今の探索の範囲の中なら 25試行、
     違えば 100試行。
     """
     prev = prev or {}

@@ -24,8 +24,9 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Seque
 
 #: 初回・列やラベルが変わった週・手で指定したときの試行回数
 FULL_TRIALS = 100
-#: 前回の最良から始める週の試行回数（1試行目が前回の最良）
-WARM_TRIALS = 30
+#: 前回の最良から始める週の試行回数（1試行目が前回の最良）。2026-12-14 の依頼で 30、運用者の依頼（2026-12-19「次週以降は、
+#: 特徴量が大幅に追加されるみたいなことがない限り、次週以降はトライアルの回数は25回で大丈夫です」）で 25
+WARM_TRIALS = 25
 #: 1 なら必ず FULL_TRIALS（Retrain Weekly の入力 full_tune=yes）
 FORCE_ENV = "TUNE_FULL"
 

@@ -5,7 +5,7 @@
 週次・初期値は「前回の最良を最初に測る」・100 に戻すのは「列やラベルが変わった週」）。
 
 - 前の探索が無い・列／目的変数／木の本数／分割／目的関数が違う・前回の最良が今の範囲の外・手で指定 → 100試行・前回の最良は使わない
-- それ以外 → 30試行・1試行目に前回の最良（探索する名前だけ）を、その週のデータで測る
+- それ以外 → 25試行・1試行目に前回の最良（探索する名前だけ）を、その週のデータで測る
 - 4つの探索の道筋（+10% の lgbm・追加モデル5本・ランキング学習2本）が、この決め方で回数と1試行目を決める
 
 値はどれも作りもの。
@@ -58,7 +58,7 @@ def frame(start="2018-04-02", end="2023-08-31", per_day=3, seed=0):
 
 class TestPlan(unittest.TestCase):
     def test_constants(self):
-        self.assertEqual((TB.FULL_TRIALS, TB.WARM_TRIALS, TB.FORCE_ENV), (100, 30, "TUNE_FULL"))
+        self.assertEqual((TB.FULL_TRIALS, TB.WARM_TRIALS, TB.FORCE_ENV), (100, 25, "TUNE_FULL"))
 
     def test_full_when_no_previous(self):
         p = TB.plan(None, [], lgbm_dists(), env={})
@@ -69,7 +69,7 @@ class TestPlan(unittest.TestCase):
     def test_warm_with_previous_best_only_searched_names(self):
         prev = {**GOOD, "boosting_type": "gbdt", "n_estimators": 200, "subsample_freq": 1, "verbose": -1}
         p = TB.plan(prev, [("列", "s", "s")], lgbm_dists(), env={})
-        self.assertEqual((p.n_trials, p.mode), (30, "warm"))
+        self.assertEqual((p.n_trials, p.mode), (25, "warm"))
         self.assertEqual(p.warm, GOOD)                               # 固定の名前は入れない
         self.assertEqual(p.record()["trial_mode"], "warm")
 
@@ -151,7 +151,7 @@ class TestLgbmTune(unittest.TestCase):
                 "_cv": {"label_spec": json.loads(json.dumps(spec)), "n_estimators": tuning.SEARCH_N_ESTIMATORS,
                         "scheme": tuning.PRODUCTION_CV, "objective": tuning.PRODUCTION_OBJECTIVE}}
         p = R.plan_for(prev, cols, spec, tuning.PRODUCTION_CV, tuning.PRODUCTION_OBJECTIVE, "classifier")
-        self.assertEqual((p.n_trials, p.warm), (30, GOOD))
+        self.assertEqual((p.n_trials, p.warm), (25, GOOD))
         # 列が変わった週（12/19 の 373列 -> 420列 のような）は 100
         p = R.plan_for(prev, cols + ["y"], spec, tuning.PRODUCTION_CV, tuning.PRODUCTION_OBJECTIVE, "classifier")
         self.assertEqual((p.n_trials, p.warm), (100, None))
@@ -180,7 +180,7 @@ class TestMultiTune(unittest.TestCase):
                             "n_estimators": TM.N_ESTIMATORS, "scheme": TM.tuning.PRODUCTION_CV,
                             "objective": TM.tuning.PRODUCTION_OBJECTIVE}}
             p = E.plan_for(algo, prev, sig)
-            self.assertEqual((p.n_trials, p.mode), (30, "warm"), algo)
+            self.assertEqual((p.n_trials, p.mode), (25, "warm"), algo)
             self.assertEqual(p.warm, best)
             self.assertEqual(E.plan_for(algo, prev, "sig2").n_trials, 100)        # 列が変わった
             self.assertEqual(E.plan_for(algo, {}, sig).n_trials, 100)              # 前の探索が無い

@@ -381,7 +381,7 @@ def tune(sub: pd.DataFrame, cols_w: Sequence[str], folds, n_trials: int = TUNE_T
     返すもの: params（ltr5_params.json の params にそのまま入る形）・_cv（目的・分割・試行数・最良の試行・分割ごとの値・
     探索に使った行と期間・分）・_trials。
 
-    warm（前回の最良。tune_budget.plan）を渡すと、1試行目にそれを測ってから残りを探す（週次の 30試行の週）。
+    warm（前回の最良。tune_budget.plan）を渡すと、1試行目にそれを測ってから残りを探す（週次の 25試行の週）。
     """
     import optuna
     import tune_budget as TB

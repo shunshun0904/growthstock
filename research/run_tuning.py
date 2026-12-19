@@ -53,7 +53,7 @@ def plan_for(prev: Optional[dict], cols: List[str], label_spec, scheme: str, obj
              model: str) -> "TB.Plan":
     """
     その週の試行回数と、1試行目に測る前回の最良（tune_budget）。前回の記録（lgbm_params.json の同じ鍵）と比べて、
-    列・目的変数・木の本数・分割・目的関数・モデルの型が同じで、前回の最良が今の探索の範囲の中なら 30試行（前回の最良から）、
+    列・目的変数・木の本数・分割・目的関数・モデルの型が同じで、前回の最良が今の探索の範囲の中なら 25試行（前回の最良から）、
     どれかが違えば（列が変わった週など）100試行。
     """
     lo, hi = tuning.lr_range(tuning.SEARCH_N_ESTIMATORS)

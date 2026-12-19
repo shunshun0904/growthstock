@@ -630,7 +630,7 @@ def tune(df: pd.DataFrame, cols: List[str], *, n_trials: int = 30,
     使う値）。n_estimators / lr_bounds は本数や学習率の範囲を変えて比べる実験のためで、
     lr_bounds を渡さなければ学習率の範囲は本数に合わせる（lr_range）。
 
-    warm（前回の最良。tune_budget.plan）を渡すと、1試行目にそれを測ってから残りを探す（週次の 30試行の週）。
+    warm（前回の最良。tune_budget.plan）を渡すと、1試行目にそれを測ってから残りを探す（週次の 25試行の週）。
     """
     import optuna
     import tune_budget as TB
